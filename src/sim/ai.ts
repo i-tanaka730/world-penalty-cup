@@ -1,4 +1,4 @@
-import { clamp, clamp01, gauss, lerp, pickWeighted, type Rng } from '../core/math';
+import { clamp, clamp01, gauss, lerp, smoothstep, pickWeighted, type Rng } from '../core/math';
 import type { Kicker, KeeperStats } from '../data/roster';
 import { SHOT_TYPES, SHOTS, type ShotType } from '../data/shots';
 import { flyToPlane, type ShotInput } from './ball';
@@ -74,9 +74,11 @@ export class KeeperBrain implements KeeperController {
 /** Human goalkeeper: tap → short reflex latency → dive. */
 export class PlayerKeeper implements KeeperController {
   tap: { x: number; y: number } | null = null; tapT = 0;
+  private hold = -Infinity;
   constructor(private stats: KeeperStats) {}
-  press(x: number, y: number, t: number) { if (!this.tap) { this.tap = { x, y }; this.tapT = t; } }
-  update(t: number, a: Attempt) { if (this.tap && a.keeper.phase === 'ready' && t >= this.tapT + lerp(0.085, 0.01, this.stats.reaction / 100)) { a.keeper.dive(this.tap.x, this.tap.y); if (a.launched) this.pace(a); } else if (a.launched && a.keeper.phase === 'dive' && a.keeper.eta === null) this.pace(a); }
+  /** `hold`: a tap on the forecast ring is stored and the dive starts at the strike, so reacting early is never a mistake */
+  press(x: number, y: number, t: number, hold = -Infinity) { if (!this.tap) { this.tap = { x, y }; this.tapT = t; this.hold = hold; } }
+  update(t: number, a: Attempt) { if (this.tap && t >= this.hold && a.keeper.phase === 'ready' && t >= this.tapT + lerp(0.085, 0.01, this.stats.reaction / 100)) { a.keeper.dive(this.tap.x, this.tap.y); if (a.launched) this.pace(a); } else if (a.launched && a.keeper.phase === 'dive' && a.keeper.eta === null) this.pace(a); }
   private pace(a: Attempt) { const e = flyToPlane(a.pos, a.vel, v3(), 0.4); if (e) a.keeper.eta = e.t; }
 }
 
@@ -96,11 +98,18 @@ export class KickerBrain {
   }
   /** changes sides if the keeper leaves too early */
   static punish(i: ShotInput, diveX: number, rng: Rng, level: number): ShotInput {
-    return Math.sign(i.x) === Math.sign(diveX) && Math.abs(i.x) > 1 && rng() < 0.45 + 0.15 * level ? { ...i, x: -i.x, bend: -i.bend as 1 | -1 } : i;
+    return Math.sign(i.x) === Math.sign(diveX) && Math.abs(i.x) > 1 && rng() < 0.15 + 0.25 * level ? { ...i, x: -i.x, bend: -i.bend as 1 | -1 } : i;
   }
 }
 
 /** GK mode: time dilation while the ball flies (per level) and the player's dive-speed bonus. */
-export const GK_SLOW = [0.32, 0.355, 0.39, 0.42];
+export const GK_SLOW = [0.25, 0.28, 0.31, 0.34];
 export const GK_SPEED = 1.25;
-export const gkSlow = (lv: number) => lerp(GK_SLOW[0], GK_SLOW[3], clamp01(lv / 3));
+const byLevel = (a: number, b: number, lv: number) => lerp(a, b, clamp01(lv / 3));
+export const gkSlow = (lv: number) => byLevel(GK_SLOW[0], GK_SLOW[3], lv);
+/** seconds (game time) before the strike at which the forecast ring appears */
+export const gkLead = (lv: number, prediction: number) => byLevel(0.2, 0.17, lv) * lerp(0.75, 1.25, prediction / 100);
+/** how far (m) the forecast ring may be off when it first appears */
+export const gkError = (lv: number, prediction: number) => byLevel(0.3, 0.6, lv) * lerp(1.4, 0.6, prediction / 100);
+/** pulls an imprecise tap towards the ball; taps on the wrong side get no help */
+export function assistTap(tap: { x: number; y: number }, ball: { x: number; y: number }, lv: number) { const d = Math.hypot(tap.x - ball.x, (tap.y - ball.y) * 0.7), k = byLevel(0.92, 0.55, lv) * (1 - smoothstep(byLevel(1.6, 1, lv), byLevel(3, 2.2, lv), d)); return { x: lerp(tap.x, ball.x, k), y: lerp(tap.y, ball.y, k) }; }

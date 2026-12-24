@@ -49,9 +49,9 @@ function grassTextures(size: number) {
 
 /** Goal frame + verlet cloth net that reacts to the ball. */
 export class Goal {
-  readonly group = new Group(); private P!: Float32Array; private Q!: Float32Array; private R!: Float32Array; private pin!: Uint8Array; private links!: Int32Array; private rest!: Float32Array; private geo!: BufferGeometry; private awake = 0; private mat: MeshStandardMaterial;
+  readonly group = new Group(); private P!: Float32Array; private Q!: Float32Array; private R!: Float32Array; private pin!: Uint8Array; private links!: Int32Array; private rest!: Float32Array; private geo!: BufferGeometry; private awake = 0; private mat: MeshStandardMaterial; private frame: MeshPhysicalMaterial;
   constructor() {
-    const white = new MeshPhysicalMaterial({ color: '#f7f8fa', roughness: 0.28, clearcoat: 0.7, clearcoatRoughness: 0.15 }), hw = GOAL_W / 2 + POST_R, H = GOAL_H + POST_R;
+    const white = this.frame = new MeshPhysicalMaterial({ color: '#f7f8fa', emissive: '#ffffff', emissiveIntensity: 0, roughness: 0.28, clearcoat: 0.7, clearcoatRoughness: 0.15 }), hw = GOAL_W / 2 + POST_R, H = GOAL_H + POST_R;
     const add = (g: BufferGeometry, x: number, y: number, z: number, rz = 0) => { const m = new Mesh(g, white); m.position.set(x, y, z); m.rotation.z = rz; m.castShadow = m.receiveShadow = true; this.group.add(m); };
     for (const s of [-1, 1]) add(new CylinderGeometry(POST_R, POST_R, H, 20), s * hw, H / 2, 0); add(new CapsuleGeometry(POST_R, hw * 2, 8, 20), 0, H, 0, Math.PI / 2);
     const grey = new MeshStandardMaterial({ color: '#c9ccd2', roughness: 0.5, metalness: 0.4 });
@@ -70,7 +70,8 @@ export class Goal {
     this.P = new Float32Array(pos); this.Q = this.P.slice(); this.R = this.P.slice(); this.pin = new Uint8Array(pin); this.links = new Int32Array(L); this.rest = new Float32Array(L.length / 2); for (let i = 0; i < L.length; i += 2) this.rest[i / 2] = Math.hypot(pos[L[i] * 3] - pos[L[i + 1] * 3], pos[L[i] * 3 + 1] - pos[L[i + 1] * 3 + 1], pos[L[i] * 3 + 2] - pos[L[i + 1] * 3 + 2]) * 1.045;
     const g = this.geo = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(this.P, 3).setUsage(DynamicDrawUsage)); g.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2)); g.setIndex(idx); g.computeVertexNormals(); const m = new Mesh(g, this.mat); m.frustumCulled = false; m.renderOrder = 3; this.group.add(m);
   }
-  setOpacity(o: number) { this.mat.opacity = o; }
+  /** seen from behind the goal: bright frame and crisp net so the target area reads at a glance */
+  keeperView(on: boolean) { this.mat.opacity = on ? 0.6 : 1; this.mat.emissiveIntensity = on ? 0.5 : 0.08; this.frame.emissiveIntensity = on ? 0.55 : 0; }
   reset() { this.P.set(this.R); this.Q.set(this.R); this.geo.attributes.position.needsUpdate = true; this.awake = 0; }
   update(dt: number, ball: V3 | null) {
     if (ball && ball.z < 0.1 && ball.z > -3.2 && Math.abs(ball.x) < 4.4 && ball.y < 3) this.awake = 2.4; if (this.awake <= 0) return; this.awake -= dt; const { P, Q, R, pin, links, rest } = this, n = pin.length, sub = 2, h = Math.min(dt, 0.033) / sub, damp = Math.exp(-h * 2.6);

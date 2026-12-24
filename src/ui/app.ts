@@ -32,7 +32,7 @@ export class App {
     if (innerHeight > innerWidth && !this.hinted) { this.hinted = true; this.toast(t('rotate')); }
     this.stage.menu(); this.playing = false; this.hud.show(false); this.audio.track('bgmMenu'); const s = this.save.data, T = s.tournament, card = (m: Mode, ic: string, k: 'modePk' | 'modeCup' | 'modeChallenge' | 'modeGk', extra = '') => `<button class="mode m-${m}" data-act="mode" data-v="${m}">${icon(ic)}<b>${t(k)}</b><span>${t(`${k}Sub`)}</span>${extra ? `<em>${extra}</em>` : ''}</button>`;
     this.set('home', `<header class="top"><div class="mini"><b>WORLD PENALTY CUP</b><span>${s.profile.title ? `「${esc(s.profile.title)}」` : t('noTitle')}</span></div><div class="sp"></div><button class="tb" data-act="records">${icon('chart')}<span>${t('records')}</span></button><button class="tb" data-act="settings">${icon('gear')}<span>${t('settings')}</span></button></header>
-      <main class="modes">${card('pk', 'ball', 'modePk')}${card('cup', 'cup', 'modeCup', T ? t('resume', { n: T.round + 1 }) : '')}${card('challenge', 'bolt', 'modeChallenge', s.stats.challengeBest ? t('best', { n: s.stats.challengeBest.toLocaleString() }) : '')}${card('gk', 'glove', 'modeGk', s.stats.gkBest ? t('best', { n: s.stats.gkBest }) : '')}</main>`);
+      <main class="modes">${card('pk', 'ball', 'modePk')}${card('cup', 'cup', 'modeCup', T ? t('resume', { n: T.round + 1 }) : '')}${card('challenge', 'bolt', 'modeChallenge', s.stats.challengeBest ? t('best', { n: s.stats.challengeBest.toLocaleString() }) : '')}${card('gk', 'glove', 'modeGk', s.stats.gkBest ? t('best', { n: s.stats.gkBest }) : '')}</main>`); this.offerUpdate();
   }
   // ---- setup -----------------------------------------------------------
   private async setup(m: Mode) { this.mode = m; if (!TABS[m].includes(this.tab)) this.tab = TABS[m][0]; this.renderSetup(); await this.preview(); }
@@ -94,6 +94,9 @@ export class App {
   }
   private hinted = false;
   private modal(h: string) { $('.modal')?.remove(); document.body.append(el(`<div class="modal"><div>${h}</div></div>`)); }
+  update: (() => void) | null = null;
+  /** never interrupts a match: shown on the home screen only */
+  offerUpdate() { if (this.update && this.screen === 'home') { this.toast(t('updateReady'), [t('update'), this.update]); this.update = null; } }
   toast(s: string, act?: [string, () => void]) { const n = el(`<div class="toast"><span>${s}</span>${act ? `<button>${act[0]}</button>` : ''}</div>`); if (act) $('button', n).onclick = act[1]; document.body.append(n); setTimeout(() => n.remove(), act ? 15000 : 4200); }
   applyQuality(q: 'auto' | Quality) { const e = this.stage.engine; e.auto = q === 'auto'; e.setQuality(q === 'auto' ? guessQuality() : q); this.stage.factory.kitSize = e.preset.kit; }
 

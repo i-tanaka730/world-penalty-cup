@@ -24,6 +24,6 @@ async function main() {
   const loop = (now: number) => { const ms = now - last; last = now; stage.frame(ms / 1000); engine.monitor(ms); fps.textContent = save.data.settings.showFps ? `${engine.fps} FPS · ${engine.quality}${engine.scaleK < 1 ? ` ${Math.round(engine.scaleK * 100)}%` : ''}` : ''; requestAnimationFrame(loop); }; requestAnimationFrame(loop);
   bar.style.width = '100%'; setTimeout(() => { boot.style.opacity = '0'; setTimeout(() => boot.remove(), 500); }, 200); const rs = new URLSearchParams(location.search).get('rs'); if (rs) { engine.renderScale = Math.max(0.05, Math.min(1, +rs || 1)); engine.resize(); }
   if (import.meta.env.DEV || location.search.includes('debug')) (window as unknown as Record<string, unknown>).wpc = { engine, stage, app, save, audio };
-  const update = registerSW({ onOfflineReady: () => app.toast(t('offlineReady')), onNeedRefresh: () => app.toast(t('updateReady'), [t('update'), () => void update(true)]) });
+  const update = registerSW({ onNeedRefresh: () => { app.update = () => void update(true); app.offerUpdate(); } });
 }
 main().catch(e => { console.error(e); fail(t('loadError')); });

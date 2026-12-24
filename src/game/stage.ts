@@ -6,7 +6,7 @@ import { type Character, CharacterFactory } from '../gfx/character';
 import type { Engine, Shot } from '../gfx/engine';
 import { Fx } from '../gfx/fx';
 import { BI, Pose } from '../gfx/pose';
-import { GK_SPEED, gkSlow, KeeperBrain, type KeeperPlan, KickerBrain, levelAt, PlayerKeeper, type ShotRecord, type Zone, zoneOf } from '../sim/ai';
+import { assistTap, GK_SPEED, gkError, gkLead, gkSlow, KeeperBrain, type KeeperPlan, KickerBrain, levelAt, PlayerKeeper, type ShotRecord, type Zone, zoneOf } from '../sim/ai';
 import { Attempt, type Outcome } from '../sim/attempt';
 import { makeLaunch, type ShotInput, shotSigma } from '../sim/ball';
 import { KeeperMotion } from '../sim/keeper';
@@ -14,7 +14,7 @@ import { KeeperMotion } from '../sim/keeper';
 export class Cancelled extends Error {}
 export interface KickHud {
   aimStart(o: { type: ShotType; bend: 1 | -1; sweet: [number, number] }): void; aimEnd(): void; reticle(x: number, y: number, r: number): void; gauge(p: number | null): void;
-  keepStart(): void; hint(p: { x: number; y: number; r: number; k: number } | null): void; tapMark(x: number, y: number): void; keepEnd(): void; prompt(s: string | null): void;
+  keepStart(): void; hint(p: { x: number; y: number; r: number; k: number } | null): void; tapMark(x: number, y: number): void; keepEnd(): void;
 }
 export interface KickResult { outcome: Outcome; goal: boolean; input: ShotInput; at: V3 | null; speed: number; plan: KeeperPlan | null; keeperSide: number; diveZone: Zone | null; corner: boolean }
 const CAM = {
@@ -53,7 +53,7 @@ export class Stage {
   // ---- time -------------------------------------------------------------
   wait(sec: number) { return new Promise<void>((ok, no) => this.waiters.push({ t: sec, ok, no })); }
   setPaused(p: boolean) { this.paused = p; } get isPaused() { return this.paused; }
-  cancel() { const w = this.waiters; this.waiters = []; w.forEach(x => x.no(new Cancelled())); this.tick = null; this.pending?.(new Cancelled()); this.pending = null; this.clearAttempt(); this.hud.aimEnd(); this.hud.keepEnd(); this.hud.prompt(null); }
+  cancel() { const w = this.waiters; this.waiters = []; w.forEach(x => x.no(new Cancelled())); this.tick = null; this.pending?.(new Cancelled()); this.pending = null; this.clearAttempt(); this.hud.aimEnd(); this.hud.keepEnd(); }
   private pending: ((e: Error) => void) | null = null; private skipFn: (() => void) | null = null;
   skip() { this.skipFn?.(); }
   /** wait that a tap can cut short */
@@ -76,7 +76,7 @@ export class Stage {
   winner(win: boolean) { const k = this.slots.get('kicker')?.ch; this.clearAttempt(); this.hideAll(); if (!k) return; k.root.visible = true; k.root.position.set(-1.1, 0, 9); k.root.rotation.y = 0.15; this.engine.shot(tall() ? { pos: [-0.7, 1.3, 16.4], look: [-1.1, 0.35, 8.6], fov: 30 } : { pos: [0.6, 1.1, 14.4], look: [0.35, 1.05, 8.6], fov: 27 }, Infinity); this.tick = () => { k.stand(this.clock, win ? 3 : 2); k.apply(); }; if (win) { this.fx.confetti(['#e9c46a', '#ffffff', ...this.engine.stadium!.theme.led], 420); this.engine.stadium?.excite(0.75, 0.4); } else this.engine.stadium?.excite(0.15); }
 
   // ---- one penalty ------------------------------------------------------
-  private clearAttempt() { this.attempt?.dispose(); this.attempt = null; this.tick = null; this.skipFn = null; this.fx.stopTrail(); this.engine.goal.setOpacity(1); }
+  private clearAttempt() { this.attempt?.dispose(); this.attempt = null; this.tick = null; this.skipFn = null; this.fx.stopTrail(); this.engine.goal.keeperView(false); }
   async prepare(kicker: Kicker, kKit: Kit, keeper: Keeper, gKit: Kit, side: string) { this.showTok++; const [k, g] = await Promise.all([this.char(side === 'home' ? 'kicker' : 'cpuKicker', kicker, kKit, false), this.char(side === 'home' ? 'cpuKeeper' : 'keeper', keeper, gKit, true)]); this.clearAttempt(); this.hideAll(); k.root.visible = g.root.visible = true; this.keeper = g; this.kicker = new KickerActor(k, kicker.foot === 'L', (['kick_a', 'kick_b', 'kick_c'] as const)[Math.floor(this.rng() * 3)]); this.engine.goal.reset(); this.engine.ball.visible = true; this.engine.ball.quaternion.identity(); this.fx.clear(); this.engine.settle(); }
 
   private begin(keeper: Keeper, speed: number) { this.motion = new KeeperMotion(keeper.stats, keeper.height, speed, this.rng() * 9); this.attempt = new Attempt(this.motion, null, this.rng, -1e6); return this.attempt; }
@@ -107,27 +107,27 @@ export class Stage {
       return aim.release && aim.t > 0;
     });
     aim.active = false; this.hud.aimEnd(); const input: ShotInput = { type: aim.type, x: aim.x, y: aim.y, power: Math.max(0.03, power), bend: aim.bend }, brain = new KeeperBrain(o.keeper.stats, lv, o.history, this.rng, { zone: zoneOf(input.x, input.y), composure: st.composure }); a.ctrl = brain; a.t = -this.kicker!.contact;
-    const res = await this.fly(a, input, () => makeLaunch(input, st, o.pressure, this.rng), flip(tall() ? { ...AIM_TALL, pos: [-0.2, 2.5, 17.2] } : CAM.flight), 0.72, true); return this.result(a, input, res, brain.plan, null);
+    const res = await this.fly(a, input, () => makeLaunch(input, st, o.pressure, this.rng), flip(tall() ? { ...AIM_TALL, pos: [-0.2, 2.5, 17.2] } : CAM.flight), 0.72, true, 0.12); return this.result(a, input, res, brain.plan, null);
   }
 
   /** The player defends a penalty. Tap = dive. */
   tapKeeper: ((px: number, py: number) => void) | null = null;
   async playerSave(o: { kicker: Kicker; keeper: Keeper; level: number; pressure: number; dives: readonly Zone[]; onReady?: () => Promise<void> }): Promise<KickResult> {
     const e = this.engine, a = this.begin(o.keeper, GK_SPEED), pk = new PlayerKeeper(o.keeper.stats), brain = new KickerBrain(o.kicker, o.level, this.rng); a.ctrl = pk; let input = brain.choose(o.dives); const launch0 = () => makeLaunch(input, o.kicker.stats, o.pressure, this.rng); let l = launch0(); const c = this.kicker!.contact, slow = gkSlow(o.level); let dive: Zone | null = null, switched = false;
-    e.shot(CAM.keep, Infinity); e.goal.setOpacity(0.3); this.audio.crowd(0.18 + 0.12 * o.pressure); e.stadium?.excite(0.2 + 0.25 * o.pressure); this.hud.keepStart(); let hold = 0.7 + this.rng() * 0.9, t = -c;
-    const st = o.keeper.stats, err = lerp(0.95, 0.2, st.prediction / 100) * lerp(0.6, 1.25, clamp01(o.level / 3)), hx = gauss(this.rng) * err * 0.6, hy = gauss(this.rng) * err * 0.35, lead = lerp(0.10, 0.30, st.prediction / 100) * lerp(1.25, 0.8, clamp01(o.level / 3));
-    this.tapKeeper = (px, py) => { const p = e.pick(px, py, 0.3); if (!p || pk.tap || t < -c + 0.02) return; const x = clamp(p.x, -4, 4), y = clamp(p.y, 0.1, 2.7); pk.press(x, y, a.t); dive = zoneOf(x, y); this.hud.tapMark(px, py); if (t < -0.22 && !switched) { switched = true; const n = KickerBrain.punish(input, x, this.rng, o.level); if (n !== input) { input = n; l = launch0(); } } };
+    e.shot(CAM.keep, Infinity); e.goal.keeperView(true); this.audio.crowd(0.18 + 0.12 * o.pressure); e.stadium?.excite(0.2 + 0.25 * o.pressure); this.hud.keepStart(); let hold = 0.7 + this.rng() * 0.9, t = -c;
+    const st = o.keeper.stats, err = gkError(o.level, st.prediction), hx = gauss(this.rng) * err * 0.6, hy = gauss(this.rng) * err * 0.35, lead = gkLead(o.level, st.prediction);
+    this.tapKeeper = (px, py) => { const p = e.pick(px, py, 0.3); if (!p || pk.tap || t < -c + 0.02) return; const x = clamp(p.x, -4, 4), y = clamp(p.y, 0.1, 2.7); const seen = t >= -lead, g = seen ? assistTap({ x, y }, l.aim, o.level) : { x, y }; pk.press(g.x, g.y, a.t, seen ? -0.03 : -Infinity); dive = zoneOf(g.x, g.y); this.hud.tapMark(px, py); if (!seen && !switched) { switched = true; const n = KickerBrain.punish(input, x, this.rng, o.level); if (n !== input) { input = n; l = launch0(); } } };
     a.t = -1e6; let shown = false; const target = (dt: number) => { hold -= dt; a.keeper.update(dt); a.pos = { x: 0, y: 0.11, z: 11 }; this.heartbeat(dt, o.pressure); this.sync(a, dt, -99, { x: 0, y: 1, z: 11 }); return hold <= 0; };
-    await o.onReady?.(); await this.run(target); a.t = -c; const hint = () => { if (pk.tap || a.t < -lead || a.outcome) { if (shown) { shown = false; this.hud.hint(null); } return; } shown = true; const k = clamp01((a.t + lead) / (lead + l.time)), f = a.t > 0 ? 1 - k * 0.75 : 1, p = e.project({ x: l.aim.x + hx * f, y: Math.max(0.15, l.aim.y + hy * f), z: 0.3 }), q = e.project({ x: l.aim.x + hx * f + 0.42 + err * 0.5 * f, y: l.aim.y, z: 0.3 }); this.hud.hint({ x: p.x, y: p.y, r: Math.abs(q.x - p.x), k }); };
-    const sp = await this.fly(a, input, () => l, null, slow, false, () => { t = a.t; hint(); }); this.tapKeeper = null; this.hud.keepEnd(); return this.result(a, input, sp, null, dive);
+    await o.onReady?.(); await this.run(target); a.t = -c; const hint = () => { if (pk.tap || a.t < -lead || a.outcome) { if (shown) { shown = false; this.hud.hint(null); } return; } shown = true; const k = clamp01((a.t + lead) / (lead + l.time)), f = a.t > 0 ? 1 - k * 0.75 : 1, p = e.project({ x: l.aim.x + hx * f, y: Math.max(0.15, l.aim.y + hy * f), z: 0.3 }), q = e.project({ x: l.aim.x + hx * f + 0.5 + err * 0.3 * f, y: l.aim.y, z: 0.3 }); this.hud.hint({ x: p.x, y: p.y, r: Math.abs(q.x - p.x), k }); };
+    const sp = await this.fly(a, input, () => l, null, slow, false, lead, () => { t = a.t; hint(); }); this.tapKeeper = null; this.hud.keepEnd(); return this.result(a, input, sp, null, dive);
   }
 
-  private async fly(a: Attempt, input: ShotInput, launch: () => ReturnType<typeof makeLaunch>, cam: Shot | null, slow: number, mine: boolean, each?: () => void): Promise<number> {
+  private async fly(a: Attempt, input: ShotInput, launch: () => ReturnType<typeof makeLaunch>, cam: Shot | null, slow: number, mine: boolean, slowFrom: number, each?: () => void): Promise<number> {
     const e = this.engine; let speed = 0, stop = 0, wh = false;
     await this.run(dt => {
       if (!wh) { wh = true; this.audio.play('whistle', { vol: 0.5 }); }
       if (stop > 0) { stop -= dt; return false; }
-      const near = a.launched && a.t > -0.05 && !a.outcome, ts = a.t < -0.12 ? 1.12 : mine ? (near ? slow : 0.85) : slow; let s = dt * ts;
+      const near = a.launched && a.t > -0.05 && !a.outcome, ts = a.t < -slowFrom ? 1.12 : mine ? (near ? slow : 0.85) : slow; let s = dt * ts;
       while (s > 0) { const h = Math.min(s, 1 / 240); s -= h; a.advance(h); if (!a.launched && a.t >= 0) { const l = launch(); speed = Math.hypot(l.v.x, l.v.y, l.v.z); a.launch(l); if (mine) stop = 0.045; this.fx.turf({ x: 0, y: 0, z: 11 }, e.stadium!.theme.wet > 0.4); this.fx.startTrail({ power: '#ffb35c', curve: '#6ec8ff', knuckle: '#c79bff', chip: '#ffe58a', control: '#9dffc8' }[input.type], input.type === 'power' || input.type === 'knuckle' ? 1 : 0.7); if (cam) e.shot({ ...cam, look: [clamp(l.aim.x, -3.5, 3.5) * 0.35, 1.05, 0] }, 3.2); break; } }
       this.sync(a, dt * ts, a.t, null); each?.(); return a.outcome !== null;
     });
@@ -142,7 +142,7 @@ export class Stage {
       const base = this.tick, k = this.kicker!, sd = k.mirror ? -1 : 1; let first = true;
       this.tick = dt => { base?.(dt); const p = mine ? { x: k.ch.root.position.x, z: k.ch.root.position.z } : { x: this.motion?.body.pelvis.x ?? x, z: 0.3 }, yaw = mine ? k.ch.root.rotation.y : 0, d = (mine ? 4.6 : 5.2) * (tall() ? 1.45 : 1), a = yaw + (mine ? 0.45 * sd : -0.3); e.shot({ pos: [p.x + Math.sin(a) * d, 1.15, p.z + Math.cos(a) * d], look: [p.x, 1.12, p.z], fov: 33 }, first ? Infinity : 6); first = false; };
     }
-    e.goal.setOpacity(1); await this.beat(0.35, 1.55); this.tick = null;
+    e.goal.keeperView(false); await this.beat(0.35, 1.55); this.tick = null;
   }
   setAimFromScreen(px: number, py: number) { const p = this.engine.pick(px, py, 0); if (p) { this.aim.x = clamp(p.x, -3.62, 3.62); this.aim.y = clamp(p.y, 0.13, 2.42); } }
 }
