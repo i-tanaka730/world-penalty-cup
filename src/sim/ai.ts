@@ -14,10 +14,10 @@ export const zoneCenter = (z: Zone): [number, number] => [[-2.75, 0, 2.75][z >> 
 export interface ShotRecord { zone: Zone; type: ShotType }
 export interface AiLevel { learn: number; react: number; speed: number; guess: number; tell: number; noise: number; early: number }
 export const AI_LEVELS: AiLevel[] = [
-  { learn: 0.35, react: 1.3, speed: 0.86, guess: 0.7, tell: 0, noise: 0.45, early: 0 },
-  { learn: 0.62, react: 1.12, speed: 0.95, guess: 0.8, tell: 0.05, noise: 0.32, early: 0.04 },
-  { learn: 0.82, react: 1.0, speed: 1.02, guess: 0.87, tell: 0.11, noise: 0.22, early: 0.09 },
-  { learn: 0.95, react: 0.92, speed: 1.08, guess: 0.92, tell: 0.17, noise: 0.16, early: 0.12 },
+  { learn: 0.45, react: 1.12, speed: 0.93, guess: 0.72, tell: 0.05, noise: 0.36, early: 0 },
+  { learn: 0.72, react: 0.95, speed: 1.05, guess: 0.8, tell: 0.14, noise: 0.24, early: 0.03 },
+  { learn: 0.88, react: 0.85, speed: 1.12, guess: 0.85, tell: 0.24, noise: 0.17, early: 0.05 },
+  { learn: 1, react: 0.76, speed: 1.2, guess: 0.88, tell: 0.36, noise: 0.12, early: 0.06 },
 ];
 /** fractional difficulty (streaks, tournament rounds) */
 export function levelAt(x: number): AiLevel { const c = clamp(x, 0, 3), i = Math.min(2, Math.floor(c)), a = AI_LEVELS[i], b = AI_LEVELS[i + 1], o = {} as AiLevel; for (const k in a) o[k as keyof AiLevel] = lerp(a[k as keyof AiLevel], b[k as keyof AiLevel], c - i); return o; }
@@ -63,7 +63,7 @@ export class KeeperBrain implements KeeperController {
     if (k.phase === 'ready' && !a.launched) k.setShade(this.plan.shade);
     if (this.plan.mode === 'guess' && k.phase === 'ready' && t >= this.plan.commit) { const [x, y] = zoneCenter(this.plan.zone); k.dive(x + gauss(this.rng) * 0.25, y + gauss(this.rng) * 0.2); k.eta = 0.44 - t; }
     if (a.launched && !this.reacted && t >= this.reactAt) {
-      this.reacted = true; const sp = a.spin, k2 = this.lv.learn * 0.75, e = flyToPlane(a.pos, a.vel, v3(sp.x * k2, sp.y * k2, sp.z * k2), 0.3); if (!e) return; // spin is only partly readable -> curve & knuckle deceive
+      this.reacted = true; const sp = a.spin, k2 = this.lv.learn * 0.95, e = flyToPlane(a.pos, a.vel, v3(sp.x * k2, sp.y * k2, sp.z * k2), 0.3); if (!e) return; // spin is only partly readable -> curve & knuckle deceive
       const n = this.lv.noise, x = e.p.x + gauss(this.rng) * n, y = Math.max(0.12, e.p.y + gauss(this.rng) * n * 0.6);
       if (k.phase === 'ready') k.dive(x, y); else k.adjust(x, y, 0.7 + 0.5 * this.lv.learn);
       k.eta = e.t;
@@ -102,14 +102,15 @@ export class KickerBrain {
   }
 }
 
-/** GK mode: time dilation while the ball flies (per level) and the player's dive-speed bonus. */
-export const GK_SLOW = [0.25, 0.28, 0.31, 0.34];
+/** GK mode, per level: when the forecast ring appears (s, relative to the strike), time dilation from then on, tap assistance, ring error (m). */
 export const GK_SPEED = 1.25;
-const byLevel = (a: number, b: number, lv: number) => lerp(a, b, clamp01(lv / 3));
-export const gkSlow = (lv: number) => byLevel(GK_SLOW[0], GK_SLOW[3], lv);
-/** seconds (game time) before the strike at which the forecast ring appears */
-export const gkLead = (lv: number, prediction: number) => byLevel(0.2, 0.17, lv) * lerp(0.75, 1.25, prediction / 100);
-/** how far (m) the forecast ring may be off when it first appears */
-export const gkError = (lv: number, prediction: number) => byLevel(0.3, 0.6, lv) * lerp(1.4, 0.6, prediction / 100);
+const GK = { ring: [-0.13, -0.11, -0.09, -0.03], slow: [0.34, 0.39, 0.46, 0.68], assist: [0.85, 0.78, 0.74, 0.74], error: [0.3, 0.4, 0.5, 0.6] };
+const byLevel = (a: number[], lv: number) => { const c = clamp(lv, 0, 3), i = Math.min(2, Math.floor(c)); return lerp(a[i], a[i + 1], c - i); };
+export const gkSlow = (lv: number) => byLevel(GK.slow, lv);
+/** seconds before the strike at which the ring appears (negative: after it); a keeper with better prediction sees it a little sooner */
+export const gkLead = (lv: number, prediction: number) => (prediction - 75) / 100 * 0.12 - byLevel(GK.ring, lv);
+export const gkError = (lv: number, prediction: number) => byLevel(GK.error, lv) * lerp(1.4, 0.6, prediction / 100);
+/** leaving earlier than this (s) lets the kicker see it and change sides */
+export const GK_EARLY = -0.3;
 /** pulls an imprecise tap towards the ball; taps on the wrong side get no help */
-export function assistTap(tap: { x: number; y: number }, ball: { x: number; y: number }, lv: number) { const d = Math.hypot(tap.x - ball.x, (tap.y - ball.y) * 0.7), k = byLevel(0.92, 0.55, lv) * (1 - smoothstep(byLevel(1.6, 1, lv), byLevel(3, 2.2, lv), d)); return { x: lerp(tap.x, ball.x, k), y: lerp(tap.y, ball.y, k) }; }
+export function assistTap(tap: { x: number; y: number }, ball: { x: number; y: number }, lv: number) { const d = Math.hypot(tap.x - ball.x, (tap.y - ball.y) * 0.7), k = byLevel(GK.assist, lv) * (1 - smoothstep(1.3, 2.6, d)); return { x: lerp(tap.x, ball.x, k), y: lerp(tap.y, ball.y, k) }; }

@@ -1,5 +1,6 @@
 import { type Nation } from '../data/roster';
-import { SHOT_TYPES, SHOTS, type ShotType } from '../data/shots';
+import { SHOT_TYPES, type ShotType } from '../data/shots';
+import { sweetFor } from '../sim/ball';
 import type { KickHud, Stage } from '../game/stage';
 import { t } from '../i18n';
 import { $, el, icon } from './dom';
@@ -23,11 +24,11 @@ export class Hud implements KickHud {
     addEventListener('keydown', e => { if (e.repeat && e.code === 'Space') { e.preventDefault(); return; } if (!this.kicking || stage.isPaused) { if (e.code === 'Space' && !this.root.hidden) stage.skip(); return; } const a = stage.aim, s = e.shiftKey ? 0.06 : 0.18; if (e.code === 'Space') { e.preventDefault(); press(); } else if (e.code === 'ArrowLeft') a.x = Math.max(-3.62, a.x - s); else if (e.code === 'ArrowRight') a.x = Math.min(3.62, a.x + s); else if (e.code === 'ArrowUp') a.y = Math.min(2.42, a.y + s); else if (e.code === 'ArrowDown') a.y = Math.max(0.13, a.y - s); else if (/^Digit[1-5]$/.test(e.code)) this.pickShot(SHOT_TYPES[+e.code[5] - 1]); }); addEventListener('keyup', e => { if (e.code === 'Space') release(); }); addEventListener('blur', release);
   }
   private pickShot(s: ShotType) { const a = this.stage.aim; if (a.charging) return; if (a.type === s && s === 'curve') a.bend = -a.bend as 1 | -1; else if (s === 'curve') a.bend = a.x >= 0 ? 1 : -1; a.type = s; this.stage.audio.play('tick'); this.syncShot(); }
-  private syncShot() { const a = this.stage.aim, sw = SHOTS[a.type].sweet; this.kick.querySelectorAll<HTMLElement>('[data-shot]').forEach(b => { b.classList.toggle('sel', b.dataset.shot === a.type); if (b.dataset.shot === 'curve') b.classList.toggle('flip', a.bend < 0); }); const g = $('.g-sweet', this.kick); g.style.left = `${sw[0] * 100}%`; g.style.width = `${(sw[1] - sw[0]) * 100}%`; this.ret.dataset.type = a.type; }
+  private syncShot() { const a = this.stage.aim, sw = sweetFor(a.type, a.level); this.kick.querySelectorAll<HTMLElement>('[data-shot]').forEach(b => { b.classList.toggle('sel', b.dataset.shot === a.type); if (b.dataset.shot === 'curve') b.classList.toggle('flip', a.bend < 0); }); const g = $('.g-sweet', this.kick); g.style.left = `${sw[0] * 100}%`; g.style.width = `${(sw[1] - sw[0]) * 100}%`; this.ret.dataset.type = a.type; }
   aimStart() { this.kicking = true; this.kick.hidden = false; this.kick.classList.remove('charging'); this.ret.hidden = false; this.gauge(0); this.syncShot(); }
   aimEnd() { this.kicking = false; this.kick.hidden = true; this.ret.hidden = true; this.btn.classList.remove('on'); }
   reticle(x: number, y: number, r: number) { this.ret.style.transform = `translate(${x}px,${y}px)`; this.ret.style.setProperty('--r', `${r}px`); }
-  gauge(p: number | null) { const v = (p ?? 0) * 100, a = this.stage?.aim, s = a ? SHOTS[a.type].sweet : [0, 1]; $('.g-fill', this.kick).style.width = `${v}%`; $('.g-pin', this.kick).style.left = `${v}%`; this.kick.classList.toggle('good', !!p && p >= s[0] && p <= s[1]); this.kick.classList.toggle('over', !!p && p > s[1]); }
+  gauge(p: number | null) { const v = (p ?? 0) * 100, a = this.stage?.aim, s = a ? sweetFor(a.type, a.level) : [0, 1]; $('.g-fill', this.kick).style.width = `${v}%`; $('.g-pin', this.kick).style.left = `${v}%`; this.kick.classList.toggle('good', !!p && p >= s[0] && p <= s[1]); this.kick.classList.toggle('over', !!p && p > s[1]); }
   keepStart() { this.keeping = true; this.hin.hidden = true; }
   hint(p: { x: number; y: number; r: number; k: number } | null) { this.hin.hidden = !p; if (p) { this.hin.style.transform = `translate(${p.x}px,${p.y}px)`; this.hin.style.setProperty('--r', `${p.r}px`); this.hin.style.setProperty('--k', String(1 + (1 - p.k) * 1.3)); } }
   tapMark(x: number, y: number) { const m = $('.tapmark', this.root); m.hidden = false; m.style.left = `${x}px`; m.style.top = `${y}px`; m.classList.remove('go'); void m.offsetWidth; m.classList.add('go'); }

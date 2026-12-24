@@ -1,14 +1,14 @@
 import type { Audio } from '../audio/audio';
 import { clamp, clamp01, damp, gauss, lerp, makeRng, type Rng, smoothstep, type V3 } from '../core/math';
 import type { Keeper, Kicker, Kit } from '../data/roster';
-import { SHOTS, type ShotType } from '../data/shots';
+import type { ShotType } from '../data/shots';
 import { type Character, CharacterFactory } from '../gfx/character';
 import type { Engine, Shot } from '../gfx/engine';
 import { Fx } from '../gfx/fx';
 import { BI, Pose } from '../gfx/pose';
-import { assistTap, GK_SPEED, gkError, gkLead, gkSlow, KeeperBrain, type KeeperPlan, KickerBrain, levelAt, PlayerKeeper, type ShotRecord, type Zone, zoneOf } from '../sim/ai';
+import { assistTap, GK_EARLY, GK_SPEED, gkError, gkLead, gkSlow, KeeperBrain, type KeeperPlan, KickerBrain, levelAt, PlayerKeeper, type ShotRecord, type Zone, zoneOf } from '../sim/ai';
 import { Attempt, type Outcome } from '../sim/attempt';
-import { makeLaunch, type ShotInput, shotSigma } from '../sim/ball';
+import { gaugeTime, makeLaunch, type ShotInput, shotSigma, sweetFor } from '../sim/ball';
 import { KeeperMotion } from '../sim/keeper';
 
 export class Cancelled extends Error {}
@@ -96,17 +96,17 @@ export class Stage {
   private run(step: (dt: number) => boolean) { return new Promise<void>((ok, no) => { this.pending = no; this.tick = dt => { if (step(dt)) { this.pending = null; ok(); } }; }); }
 
   /** The player takes a penalty. */
-  aim = { x: 2.4, y: 0.7, type: 'power' as ShotType, bend: 1 as 1 | -1, charging: false, t: 0, release: false, active: false };
+  aim = { x: 2.4, y: 0.7, type: 'power' as ShotType, bend: 1 as 1 | -1, charging: false, t: 0, release: false, active: false, level: 1 };
   async playerKick(o: { kicker: Kicker; keeper: Keeper; level: number; pressure: number; history: readonly ShotRecord[]; onAim?: () => void }): Promise<KickResult> {
     const e = this.engine, L = o.kicker.foot === 'L' ? -1 : 1, lv = levelAt(o.level), a = this.begin(o.keeper, lv.speed), st = o.kicker.stats, aim = this.aim; const flip = (s: Shot): Shot => ({ ...s, pos: [s.pos[0] * L, s.pos[1], s.pos[2]], look: [s.look[0] * L, s.look[1], s.look[2]] });
-    e.shot(flip(tall() ? AIM_TALL : CAM.aim), Infinity); this.audio.crowd(0.16 + 0.12 * o.pressure); e.stadium?.excite(0.18 + 0.25 * o.pressure); Object.assign(aim, { charging: false, release: false, t: 0, active: true });
-    this.hud.aimStart({ type: aim.type, bend: aim.bend, sweet: SHOTS[aim.type].sweet }); o.onAim?.(); let power = 0; const rate = 1 / lerp(1.25, 0.85, clamp01(o.pressure * (1.25 - st.composure / 100) + 0.15));
+    e.shot(flip(tall() ? AIM_TALL : CAM.aim), Infinity); this.audio.crowd(0.16 + 0.12 * o.pressure); e.stadium?.excite(0.18 + 0.25 * o.pressure); Object.assign(aim, { level: o.level, charging: false, release: false, t: 0, active: true });
+    this.hud.aimStart({ type: aim.type, bend: aim.bend, sweet: sweetFor(aim.type, o.level) }); o.onAim?.(); let power = 0; const rate = (1 + 0.45 * clamp01(o.pressure * (1.25 - st.composure / 100))) / gaugeTime(o.level);
     await this.run(dt => { // aim & charge
       this.heartbeat(dt, o.pressure); a.keeper.update(dt); a.pos = { x: 0, y: 0.11, z: 11 }; this.sync(a, dt, -99, { x: 0, y: 1, z: 11 });
-      if (aim.charging) { aim.t += dt * rate; const c = aim.t % 2; power = c < 1 ? c : 2 - c; this.hud.gauge(power); } const sig = shotSigma(aim.type, aim.charging ? power : (SHOTS[aim.type].sweet[0] + SHOTS[aim.type].sweet[1]) / 2, st, o.pressure), wob = o.pressure * (1 - st.composure / 100) * 0.35, c = e.project({ x: aim.x + Math.sin(this.clock * 2.3) * wob, y: aim.y + Math.cos(this.clock * 1.9) * wob * 0.6, z: 0 }), r = e.project({ x: aim.x + sig * 1.35, y: aim.y, z: 0 }), c0 = e.project({ x: aim.x, y: aim.y, z: 0 }); this.hud.reticle(c.x, c.y, Math.max(12, Math.abs(r.x - c0.x)));
+      if (aim.charging) { aim.t += dt * rate; const c = aim.t % 2; power = c < 1 ? c : 2 - c; this.hud.gauge(power); } const sw = sweetFor(aim.type, o.level), sig = shotSigma(aim.type, (sw[0] + sw[1]) / 2, st, o.pressure, sw), wob = o.pressure * (1 - st.composure / 100) * 0.35, c = e.project({ x: aim.x + Math.sin(this.clock * 2.3) * wob, y: aim.y + Math.cos(this.clock * 1.9) * wob * 0.6, z: 0 }), r = e.project({ x: aim.x + sig * 1.35, y: aim.y, z: 0 }), c0 = e.project({ x: aim.x, y: aim.y, z: 0 }); this.hud.reticle(c.x, c.y, Math.max(12, Math.abs(r.x - c0.x)));
       return aim.release && aim.t > 0;
     });
-    aim.active = false; this.hud.aimEnd(); const input: ShotInput = { type: aim.type, x: aim.x, y: aim.y, power: Math.max(0.03, power), bend: aim.bend }, brain = new KeeperBrain(o.keeper.stats, lv, o.history, this.rng, { zone: zoneOf(input.x, input.y), composure: st.composure }); a.ctrl = brain; a.t = -this.kicker!.contact;
+    aim.active = false; this.hud.aimEnd(); const input: ShotInput = { type: aim.type, x: aim.x, y: aim.y, power: Math.max(0.03, power), bend: aim.bend, sweet: sweetFor(aim.type, o.level) }, brain = new KeeperBrain(o.keeper.stats, lv, o.history, this.rng, { zone: zoneOf(input.x, input.y), composure: st.composure }); a.ctrl = brain; a.t = -this.kicker!.contact;
     const res = await this.fly(a, input, () => makeLaunch(input, st, o.pressure, this.rng), flip(tall() ? { ...AIM_TALL, pos: [-0.2, 2.5, 17.2] } : CAM.flight), 0.72, true, 0.12); return this.result(a, input, res, brain.plan, null);
   }
 
@@ -116,7 +116,7 @@ export class Stage {
     const e = this.engine, a = this.begin(o.keeper, GK_SPEED), pk = new PlayerKeeper(o.keeper.stats), brain = new KickerBrain(o.kicker, o.level, this.rng); a.ctrl = pk; let input = brain.choose(o.dives); const launch0 = () => makeLaunch(input, o.kicker.stats, o.pressure, this.rng); let l = launch0(); const c = this.kicker!.contact, slow = gkSlow(o.level); let dive: Zone | null = null, switched = false;
     e.shot(CAM.keep, Infinity); e.goal.keeperView(true); this.audio.crowd(0.18 + 0.12 * o.pressure); e.stadium?.excite(0.2 + 0.25 * o.pressure); this.hud.keepStart(); let hold = 0.7 + this.rng() * 0.9, t = -c;
     const st = o.keeper.stats, err = gkError(o.level, st.prediction), hx = gauss(this.rng) * err * 0.6, hy = gauss(this.rng) * err * 0.35, lead = gkLead(o.level, st.prediction);
-    this.tapKeeper = (px, py) => { const p = e.pick(px, py, 0.3); if (!p || pk.tap || t < -c + 0.02) return; const x = clamp(p.x, -4, 4), y = clamp(p.y, 0.1, 2.7); const seen = t >= -lead, g = seen ? assistTap({ x, y }, l.aim, o.level) : { x, y }; pk.press(g.x, g.y, a.t, seen ? -0.03 : -Infinity); dive = zoneOf(g.x, g.y); this.hud.tapMark(px, py); if (!seen && !switched) { switched = true; const n = KickerBrain.punish(input, x, this.rng, o.level); if (n !== input) { input = n; l = launch0(); } } };
+    this.tapKeeper = (px, py) => { const p = e.pick(px, py, 0.3); if (!p || pk.tap || t < -c + 0.02) return; const x = clamp(p.x, -4, 4), y = clamp(p.y, 0.1, 2.7); const seen = t >= -lead, g = t >= GK_EARLY ? assistTap({ x, y }, l.aim, o.level) : { x, y }; pk.press(g.x, g.y, a.t, seen ? -0.03 : -Infinity); dive = zoneOf(g.x, g.y); this.hud.tapMark(px, py); if (t < GK_EARLY && !switched) { switched = true; const n = KickerBrain.punish(input, x, this.rng, o.level); if (n !== input) { input = n; l = launch0(); } } };
     a.t = -1e6; let shown = false; const target = (dt: number) => { hold -= dt; a.keeper.update(dt); a.pos = { x: 0, y: 0.11, z: 11 }; this.heartbeat(dt, o.pressure); this.sync(a, dt, -99, { x: 0, y: 1, z: 11 }); return hold <= 0; };
     await o.onReady?.(); await this.run(target); a.t = -c; const hint = () => { if (pk.tap || a.t < -lead || a.outcome) { if (shown) { shown = false; this.hud.hint(null); } return; } shown = true; const k = clamp01((a.t + lead) / (lead + l.time)), f = a.t > 0 ? 1 - k * 0.75 : 1, p = e.project({ x: l.aim.x + hx * f, y: Math.max(0.15, l.aim.y + hy * f), z: 0.3 }), q = e.project({ x: l.aim.x + hx * f + 0.5 + err * 0.3 * f, y: l.aim.y, z: 0.3 }); this.hud.hint({ x: p.x, y: p.y, r: Math.abs(q.x - p.x), k }); };
     const sp = await this.fly(a, input, () => l, null, slow, false, lead, () => { t = a.t; hint(); }); this.tapKeeper = null; this.hud.keepEnd(); return this.result(a, input, sp, null, dive);
