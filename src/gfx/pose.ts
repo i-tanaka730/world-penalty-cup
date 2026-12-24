@@ -51,6 +51,9 @@ export class Solver {
   /** two-bone IK; hinge = world axis the joint bends around */
   limb(p: Pose, a: number, target: Vector3, hinge: Vector3, bendSign: number, end?: Quaternion) {
     const b = a + 1, c = a + 2, R = this.rig.pos, l1 = R[a].distanceTo(R[b]), l2 = R[b].distanceTo(R[c]);
+    if (a === BI.upperarm_l || a === BI.upperarm_r) { // relaxed shoulder: the clavicle sinks when the arm hangs, lifts when it is raised
+      const sd = a === BI.upperarm_l ? 1 : -1, k = clamp((target.y - this.P[a].y) / 0.5, -1, 0.7); this.setG(p, a - 1, this.G[a - 1].clone().multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), sd * k * 0.24)));
+    }
     const A = this.P[a], d = new Vector3().subVectors(target, A), L = clamp(d.length(), Math.abs(l1 - l2) + 0.03, (l1 + l2) * 0.9985); d.normalize();
     const cosA = clamp((l1 * l1 + L * L - l2 * l2) / (2 * l1 * L), -1, 1), h = hinge.clone().addScaledVector(d, -hinge.dot(d)).normalize(); if (h.lengthSq() < 0.5) h.set(1, 0, 0);
     const d1 = d.clone().applyAxisAngle(h, bendSign * Math.acos(cosA)), knee = A.clone().addScaledVector(d1, l1), d2 = A.clone().addScaledVector(d, L).sub(knee).normalize();

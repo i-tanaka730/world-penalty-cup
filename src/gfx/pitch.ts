@@ -39,7 +39,7 @@ export class Pitch {
     im.receiveShadow = true; im.frustumCulled = false; this.group.add(im);
   }
   update(dt: number) { this.wind.value += dt; }
-  dispose() { this.group.traverse(o => { const m = o as Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as MeshStandardMaterial).dispose(); } }); this.tex.forEach(t => t.dispose()); this.group.removeFromParent(); }
+  dispose() { this.group.traverse(o => { const m = o as Mesh; if (m.isMesh) { (m as InstancedMesh).isInstancedMesh && (m as InstancedMesh).dispose(); m.geometry.dispose(); (m.material as MeshStandardMaterial).dispose(); } }); this.tex.forEach(t => t.dispose()); this.group.removeFromParent(); }
 }
 function grassTextures(size: number) {
   const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d')!, r = makeRng(9); g.fillStyle = '#4a4a4a'; g.fillRect(0, 0, size, size); g.lineCap = 'round'; const n = size * size / 34;

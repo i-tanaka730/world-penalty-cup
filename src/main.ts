@@ -1,4 +1,4 @@
-import '@fontsource/barlow-condensed/500.css'; import '@fontsource/barlow-condensed/700.css'; import '@fontsource/barlow-condensed/700-italic.css';
+import '@fontsource/barlow-condensed/latin-500.css'; import '@fontsource/barlow-condensed/latin-700.css'; import '@fontsource/barlow-condensed/latin-700-italic.css';
 import './ui/style.css';
 import { registerSW } from 'virtual:pwa-register';
 import { Audio } from './audio/audio';
@@ -22,7 +22,8 @@ async function main() {
   const app = new App(stage, hud, save, audio); app.title(); addEventListener('pointerdown', () => audio.unlock(), { capture: true });
   const fps = document.createElement('div'); fps.id = 'fps'; document.body.append(fps); let last = performance.now(); canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); location.reload(); });
   const loop = (now: number) => { const ms = now - last; last = now; stage.frame(ms / 1000); engine.monitor(ms); fps.textContent = save.data.settings.showFps ? `${engine.fps} FPS · ${engine.quality}${engine.scaleK < 1 ? ` ${Math.round(engine.scaleK * 100)}%` : ''}` : ''; requestAnimationFrame(loop); }; requestAnimationFrame(loop);
-  bar.style.width = '100%'; setTimeout(() => { boot.style.opacity = '0'; setTimeout(() => boot.remove(), 500); }, 200); if (import.meta.env.DEV || location.search.includes('debug')) (window as unknown as Record<string, unknown>).wpc = { engine, stage, app, save, audio };
+  bar.style.width = '100%'; setTimeout(() => { boot.style.opacity = '0'; setTimeout(() => boot.remove(), 500); }, 200); const rs = new URLSearchParams(location.search).get('rs'); if (rs) { engine.renderScale = Math.max(0.05, Math.min(1, +rs || 1)); engine.resize(); }
+  if (import.meta.env.DEV || location.search.includes('debug')) (window as unknown as Record<string, unknown>).wpc = { engine, stage, app, save, audio };
   const update = registerSW({ onOfflineReady: () => app.toast(t('offlineReady')), onNeedRefresh: () => app.toast(t('updateReady'), [t('update'), () => void update(true)]) });
 }
 main().catch(e => { console.error(e); fail(t('loadError')); });

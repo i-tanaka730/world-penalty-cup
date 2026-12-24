@@ -74,12 +74,12 @@ export class Character {
     for (const [a, sd] of [[BI.thigh_l, 1], [BI.thigh_r, -1]] as const) s.limb(p, a, new Vector3(sd * 0.13 * sc + (sd > 0 ? 0.02 : 0), this.rig.pos[BI.foot_l].y + Math.max(0, bounce - 0.03), sd > 0 ? 0.05 : -0.04), X, -1, E(0, sd * 0.22, 0));
     for (const [a, sd] of [[BI.upperarm_l, 1], [BI.upperarm_r, -1]] as const) {
       const sh = s.P[a], hd = s.P[BI.head]; let T: Vector3, hinge = new Vector3(1, 0, sd * 0.25);
-      if (mood === 1) { T = new Vector3(sd * 0.185 + sw, h + 0.05, 0.03); hinge = new Vector3(0, 1, 0).multiplyScalar(sd); }
-      else if (mood === 2) { T = hd.clone().add(new Vector3(sd * 0.10, 0.13, 0.04)); hinge = new Vector3(0.6, 0.2 * sd, sd).multiplyScalar(1); }
+      if (mood === 1) { T = new Vector3(sd * 0.185 + sw, h + 0.05, 0.03); hinge = new Vector3(0.5, 0, sd); }
+      else if (mood === 2) { T = hd.clone().add(new Vector3(sd * 0.10, 0.13, 0.04)); hinge = new Vector3(0.5, 0, -0.8 * sd); }
       else if (mood === 3) { T = sh.clone().add(new Vector3(sd * 0.22, 0.50 + bounce, 0.10)); hinge = new Vector3(1, 0, 0); }
-      else if (mood === 4) { T = sh.clone().add(new Vector3(sd * 0.52, 0.12 + 0.05 * Math.sin(t * 5), 0.12)); hinge = new Vector3(0, -sd, 0.2); }
+      else if (mood === 4) { T = sh.clone().add(new Vector3(sd * 0.52, 0.12 + 0.05 * Math.sin(t * 5), 0.12)); hinge = new Vector3(0, sd * 0.6, -sd); }
       else if (mood === 5) { T = new Vector3(sd * (0.05 + 0.09 * Math.abs(Math.sin(t * 9))), h + 0.45, 0.36); hinge = new Vector3(0.6, sd * 0.6, 0); }
-      else T = sh.clone().add(new Vector3(sd * 0.11, -0.53 * sc, 0.07 + sw * 0.6));
+      else T = sh.clone().add(new Vector3(sd * 0.055, -0.53 * sc, 0.07 + sw * 0.6));
       s.limb(p, a, T, hinge, 1);
       const G = s.G[a + 1]; s.setG(p, a + 2, G.clone());
     }

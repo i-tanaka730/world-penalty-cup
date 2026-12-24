@@ -19,7 +19,7 @@ const fresh = (): SaveData => ({
 const KEY = 'wpc.save.v1', isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 /** keeps defaults for anything missing or of the wrong type, so old/corrupt saves never crash the game */
 export function merge<T>(base: T, got: unknown): T {
-  if (!isObj(base) || !isObj(got)) return (Array.isArray(base) ? Array.isArray(got) : base === null || typeof base === typeof got) && got !== undefined ? (got as T) : base;
+  if (isObj(base) && !isObj(got)) return base; if (!isObj(base) || !isObj(got)) return (Array.isArray(base) ? Array.isArray(got) : base === null || typeof base === typeof got) && got !== undefined ? (got as T) : base;
   const o: Record<string, unknown> = { ...base }; for (const k in got) o[k] = k in base ? merge((base as Record<string, unknown>)[k], got[k]) : got[k]; return o as T;
 }
 /** storage backend is swappable (IndexedDB / cloud) without touching game code */

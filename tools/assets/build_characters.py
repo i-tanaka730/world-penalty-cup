@@ -223,7 +223,7 @@ def build(c):
     rng = np.random.default_rng(c['seed'])
     wr = sum(np.sin(P @ rng.normal(0, 1, 3) / np.linalg.norm(1) * f + rng.uniform(0, 6)) for f in (18, 26, 34, 45)) * .0011
     sh = cloth(off + wr * (1 - .6 * smoothstep(chest, chest + .2, y)))
-    wide = cloth(off + .012, 45); w = (torso * (1 - smoothstep(J['pelvis'][1] + .02, chest + .02, y)))[:, None]; sh = Mesh(sh.P * (1 - w) + wide.P * w, sh.N, sh.U, sh.W, F); sh.N = normals(sh.P, F)
+    wide = cloth(off + .012, 45); w = (torso * (1 - smoothstep(J['pelvis'][1] + .02, chest + .02, y)))[:, None]; sh = Mesh(sh.P + N * np.maximum(0, ((wide.P - sh.P) * N).sum(1))[:, None] * w, sh.N, sh.U, sh.W, F); sh.N = normals(sh.P, F)
     neck_y = J['neck_01'][1]
     neck_f = lambda m: neck_y + .012 + .025 * np.clip(-(m.P[:, 2] - J['neck_01'][2]) / .06, -1.3, 1) - m.P[:, 1] - .085 * np.clip(1 - np.abs(m.P[:, 0]) / .07, 0, 1) * (m.N[:, 2] > 0) * (m.P[:, 2] > J['neck_01'][2]) + np.where(np.abs(m.P[:, 0]) > .13, 1, 0)
     sh = sh.subdivide(); sa = arm_s(sh)

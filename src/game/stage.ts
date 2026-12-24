@@ -1,4 +1,3 @@
-import { Vector3 } from 'three';
 import type { Audio } from '../audio/audio';
 import { clamp, clamp01, damp, gauss, lerp, makeRng, type Rng, smoothstep, type V3 } from '../core/math';
 import type { Keeper, Kicker, Kit } from '../data/roster';
@@ -19,9 +18,11 @@ export interface KickHud {
 }
 export interface KickResult { outcome: Outcome; goal: boolean; input: ShotInput; at: V3 | null; speed: number; plan: KeeperPlan | null; keeperSide: number; diveZone: Zone | null; corner: boolean }
 const CAM = {
-  aim: { pos: [1.5, 2.45, 19.3], look: [0.2, 0.66, 0], fov: 30, hfov: 40 } as Shot, flight: { pos: [0.7, 1.9, 15.2], look: [0, 1.05, 0], fov: 29, hfov: 42 } as Shot,
+  aim: { pos: [1.5, 2.45, 19.3], look: [0.2, -0.32, 0], fov: 31, hfov: 40 } as Shot, flight: { pos: [0.7, 1.9, 15.2], look: [0, 0.7, 0], fov: 29, hfov: 42 } as Shot,
   keep: { pos: [0, 2.35, -5.7], look: [0, 1.12, 11], fov: 50, hfov: 82 } as Shot,
 };
+/** tall screens: camera moves behind the line kicker–goal so both stay in frame */
+const AIM_TALL: Shot = { pos: [-0.35, 3.3, 20.6], look: [-0.42, -1.3, 0], fov: 30, hfov: 25 }, tall = () => innerWidth / innerHeight < 0.95;
 /** Actor: kicker body with run-up, strike and reaction */
 class KickerActor {
   mood: 'none' | 'joy' | 'sad' = 'none'; moodT = 0; private rx = 0; private rz = 0; private yaw = Math.PI; private stand = new Pose(); private run = new Pose(); private from: { x: number; z: number } | null = null;
@@ -72,7 +73,7 @@ export class Stage {
   private hideAll() { this.slots.forEach(s => { s.ch.root.visible = false; }); this.show = null; this.kicker = null; this.keeper = null; this.orbit = null; }
   menu() { this.showTok++; this.clearAttempt(); this.hideAll(); this.engine.ball.visible = true; this.engine.ball.position.set(0, 0.11, 11); this.engine.goal.reset(); this.orbit = 0.6; this.orbitRate = Infinity; this.engine.stadium?.excite(0.22); this.audio.crowd(0.1); }
   async showcase(p: Kicker | Keeper, kit: Kit, gk: boolean, x: number) { const tok = ++this.showTok, ch = await this.char('show', p, kit, gk); if (tok !== this.showTok) return; const fresh = !this.show; this.hideAll(); ch.root.visible = true; this.show = { ch, keeper: gk, x }; this.engine.ball.position.set(x + 0.42, 0.11, 8.95); this.engine.shot({ pos: [0, 1.28, 14.1], look: [0, 0.94, 8.6], fov: 24 }, fresh ? Infinity : 5); }
-  winner(win: boolean) { const k = this.slots.get('kicker')?.ch; this.clearAttempt(); this.hideAll(); if (!k) return; k.root.visible = true; k.root.position.set(-1.1, 0, 9); k.root.rotation.y = 0.15; this.engine.shot({ pos: [0.6, 1.1, 14.4], look: [0.35, 1.05, 8.6], fov: 27 }, Infinity); this.tick = () => { k.stand(this.clock, win ? 3 : 2); k.apply(); }; if (win) { this.fx.confetti(['#e9c46a', '#ffffff', ...this.engine.stadium!.theme.led], 420); this.engine.stadium?.excite(0.75, 0.4); } else this.engine.stadium?.excite(0.15); }
+  winner(win: boolean) { const k = this.slots.get('kicker')?.ch; this.clearAttempt(); this.hideAll(); if (!k) return; k.root.visible = true; k.root.position.set(-1.1, 0, 9); k.root.rotation.y = 0.15; this.engine.shot(tall() ? { pos: [-0.7, 1.3, 16.4], look: [-1.1, 0.35, 8.6], fov: 30 } : { pos: [0.6, 1.1, 14.4], look: [0.35, 1.05, 8.6], fov: 27 }, Infinity); this.tick = () => { k.stand(this.clock, win ? 3 : 2); k.apply(); }; if (win) { this.fx.confetti(['#e9c46a', '#ffffff', ...this.engine.stadium!.theme.led], 420); this.engine.stadium?.excite(0.75, 0.4); } else this.engine.stadium?.excite(0.15); }
 
   // ---- one penalty ------------------------------------------------------
   private clearAttempt() { this.attempt?.dispose(); this.attempt = null; this.tick = null; this.skipFn = null; this.fx.stopTrail(); this.engine.goal.setOpacity(1); }
@@ -98,7 +99,7 @@ export class Stage {
   aim = { x: 2.4, y: 0.7, type: 'power' as ShotType, bend: 1 as 1 | -1, charging: false, t: 0, release: false, active: false };
   async playerKick(o: { kicker: Kicker; keeper: Keeper; level: number; pressure: number; history: readonly ShotRecord[]; onAim?: () => void }): Promise<KickResult> {
     const e = this.engine, L = o.kicker.foot === 'L' ? -1 : 1, lv = levelAt(o.level), a = this.begin(o.keeper, lv.speed), st = o.kicker.stats, aim = this.aim; const flip = (s: Shot): Shot => ({ ...s, pos: [s.pos[0] * L, s.pos[1], s.pos[2]], look: [s.look[0] * L, s.look[1], s.look[2]] });
-    e.shot(flip(CAM.aim), Infinity); this.audio.crowd(0.16 + 0.12 * o.pressure); e.stadium?.excite(0.18 + 0.25 * o.pressure); Object.assign(aim, { charging: false, release: false, t: 0, active: true });
+    e.shot(flip(tall() ? AIM_TALL : CAM.aim), Infinity); this.audio.crowd(0.16 + 0.12 * o.pressure); e.stadium?.excite(0.18 + 0.25 * o.pressure); Object.assign(aim, { charging: false, release: false, t: 0, active: true });
     this.hud.aimStart({ type: aim.type, bend: aim.bend, sweet: SHOTS[aim.type].sweet }); o.onAim?.(); let power = 0; const rate = 1 / lerp(1.25, 0.85, clamp01(o.pressure * (1.25 - st.composure / 100) + 0.15));
     await this.run(dt => { // aim & charge
       this.heartbeat(dt, o.pressure); a.keeper.update(dt); a.pos = { x: 0, y: 0.11, z: 11 }; this.sync(a, dt, -99, { x: 0, y: 1, z: 11 });
@@ -106,7 +107,7 @@ export class Stage {
       return aim.release && aim.t > 0;
     });
     aim.active = false; this.hud.aimEnd(); const input: ShotInput = { type: aim.type, x: aim.x, y: aim.y, power: Math.max(0.03, power), bend: aim.bend }, brain = new KeeperBrain(o.keeper.stats, lv, o.history, this.rng, { zone: zoneOf(input.x, input.y), composure: st.composure }); a.ctrl = brain; a.t = -this.kicker!.contact;
-    const res = await this.fly(a, input, () => makeLaunch(input, st, o.pressure, this.rng), flip(CAM.flight), 0.72, true); return this.result(a, input, res, brain.plan, null);
+    const res = await this.fly(a, input, () => makeLaunch(input, st, o.pressure, this.rng), flip(tall() ? { ...AIM_TALL, pos: [-0.2, 2.5, 17.2] } : CAM.flight), 0.72, true); return this.result(a, input, res, brain.plan, null);
   }
 
   /** The player defends a penalty. Tap = dive. */
@@ -137,10 +138,11 @@ export class Stage {
   /** short aftermath; a tap moves straight on */
   async aftermath(r: KickResult, mine: boolean) {
     await this.wait(0.75); if (this.kicker) this.kicker.mood = r.goal ? 'joy' : 'sad'; const e = this.engine, x = this.motion?.body.pelvis.x ?? 0;
-    if (mine === r.goal) { if (mine) { const s = this.kicker!.mirror ? 1 : -1; e.shot({ pos: [s * 3.6, 1.35, 6.6], look: [s * 0.9, 1.15, 11.5], fov: 34 }, Infinity); } else e.shot(CAM.keep, 3); }
-    else if (!mine) e.shot({ pos: [x * 0.6 + 1.2, 1.25, 5.6], look: [x * 0.92, 0.95, 0.2], fov: 32 }, Infinity);
+    if (mine === r.goal) { // your moment: cut to a close-up that follows the hero
+      const base = this.tick, k = this.kicker!, sd = k.mirror ? -1 : 1; let first = true;
+      this.tick = dt => { base?.(dt); const p = mine ? { x: k.ch.root.position.x, z: k.ch.root.position.z } : { x: this.motion?.body.pelvis.x ?? x, z: 0.3 }, yaw = mine ? k.ch.root.rotation.y : 0, d = (mine ? 4.6 : 5.2) * (tall() ? 1.45 : 1), a = yaw + (mine ? 0.45 * sd : -0.3); e.shot({ pos: [p.x + Math.sin(a) * d, 1.15, p.z + Math.cos(a) * d], look: [p.x, 1.12, p.z], fov: 33 }, first ? Infinity : 6); first = false; };
+    }
     e.goal.setOpacity(1); await this.beat(0.35, 1.55); this.tick = null;
   }
   setAimFromScreen(px: number, py: number) { const p = this.engine.pick(px, py, 0); if (p) { this.aim.x = clamp(p.x, -3.62, 3.62); this.aim.y = clamp(p.y, 0.13, 2.42); } }
-  static readonly up = new Vector3(0, 1, 0);
 }
