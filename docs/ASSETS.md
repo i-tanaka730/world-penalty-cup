@@ -15,3 +15,8 @@ CMU 指定の表記(ゲーム内「設定 → クレジット」にも掲載):
 
 ## 再生成
 `tools/assets/build_all.sh <mpfb2 data> <makehuman-data> <cmu-mocap data>` → `public/assets/`。観客画像は `tools/bake.sh`。
+
+## 質感用テクスチャ（自作・生成）
+- `folds.webp`（服のしわ）: `tools/assets/build_folds.py` で生成。
+- `skin_*_d.webp`（毛穴・肌の細部）: MakeHuman の CC0 肌画像から `tools/assets/build_characters.py` で生成。
+- 横断幕・広告は架空の文言をコード内で描画。

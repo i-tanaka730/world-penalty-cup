@@ -183,6 +183,7 @@ def proxy(V, path, k):
     vi, ui = np.array(src).T
     return Mesh(P[vi], N[vi], np.stack([uv[ui, 0], 1 - uv[ui, 1]], 1), W[vi], np.array(F))
 
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import drape
 def smoothstep(a, b, x): t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t)
 
 # ---------------------------------------------------------------- character assembly
@@ -219,11 +220,13 @@ def build(c):
     torso = s_arm < 0
     # shirt
     chest = J['spine_03'][1]
-    off = .010 + .024 * (1 - smoothstep(J['pelvis'][1] - .02, chest, y)) * torso + np.where(~torso, .004 + .020 * smoothstep(0, L1 * .78, s_arm) * (1 - smoothstep(L1, L1 + L2, s_arm)), 0)
+    off = .010 + .024 * (1 - smoothstep(J['pelvis'][1] - .02, chest, y)) * torso + np.where(~torso, .004 + (.020 if gk else .027) * smoothstep(0, L1 * .78, s_arm) * (1 - smoothstep(L1, L1 + L2, s_arm)), 0)
     rng = np.random.default_rng(c['seed'])
     wr = sum(np.sin(P @ rng.normal(0, 1, 3) / np.linalg.norm(1) * f + rng.uniform(0, 6)) for f in (18, 26, 34, 45)) * .0011
     sh = cloth(off + wr * (1 - .6 * smoothstep(chest, chest + .2, y)))
-    wide = cloth(off + .012, 45); w = (torso * (1 - smoothstep(J['pelvis'][1] + .02, chest + .02, y)))[:, None]; sh = Mesh(sh.P + N * np.maximum(0, ((wide.P - sh.P) * N).sum(1))[:, None] * w, sh.N, sh.U, sh.W, F); sh.N = normals(sh.P, F)
+    pit = J['upperarm_l'][1] - .075; ring = drape.hang(sh.P, torso, shirt_y - .05, pit + .05, .10, .010); ph = rng.uniform(0, 6.28, 6)
+    fold = lambda th, y: (1 - smoothstep(shirt_y + .02, chest + .04, y)) * (.0055 * np.sin(5 * th + ph[0] + 3 * np.sin(y * 9 + ph[1])) + .0045 * np.sin(9 * th + ph[2] + 9 * y) + .003 * np.sin(14 * th + ph[3] - 16 * y)) + .0035 * np.sin(y * 58 + 2 * np.sin(2 * th + ph[4])) * np.exp(-((y - waist_y - .03) / .07) ** 2)
+    sh.P = drape.apply(sh.P, torso, 1 - smoothstep(pit - .05, pit + .05, sh.P[:, 1]), ring, fold); sh.P = np.where(torso[:, None], smooth(sh.P, F, 2), sh.P); sh.N = normals(sh.P, F)
     neck_y = J['neck_01'][1]
     neck_f = lambda m: neck_y + .012 + .025 * np.clip(-(m.P[:, 2] - J['neck_01'][2]) / .06, -1.3, 1) - m.P[:, 1] - .085 * np.clip(1 - np.abs(m.P[:, 0]) / .07, 0, 1) * (m.N[:, 2] > 0) * (m.P[:, 2] > J['neck_01'][2]) + np.where(np.abs(m.P[:, 0]) > .13, 1, 0)
     sh = sh.subdivide(); sa = arm_s(sh)
@@ -232,7 +235,13 @@ def build(c):
     shirt = split_front_back(sh.compact(), U(lambda y: 1.55 - y)).hem(.008)
     # shorts
     leg_off = .008 + .034 * (1 - smoothstep(short_y, crotch + .05, y)) + .010 * smoothstep(crotch - .02, crotch + .1, y) * 0
-    so = cloth(np.where(torso, leg_off + wr * 1.6, 0)).subdivide(); a = arm_s(so)
+    so = cloth(np.where(torso, leg_off * .5 + wr * 1.2, 0)); hipy = crotch + .02
+    r0 = drape.hang(so.P, torso, hipy - .02, waist_y + .05, .06, .004); so.P = drape.apply(so.P, torso, smoothstep(hipy - .015, hipy + .05, so.P[:, 1]) * (1 - smoothstep(waist_y - .05, waist_y + .02, so.P[:, 1])), r0)
+    for sd in (1, -1):
+        leg = torso & (so.P[:, 0] * sd > .004) & (so.P[:, 1] < hipy + .03); rl = drape.hang(so.P, leg, short_y - .05, hipy + .02, -.10, .012)
+        f2 = lambda th, y: .006 * (1 - smoothstep(short_y, hipy, y)) * np.sin(6 * th + ph[5] * sd + 7 * y) + .003 * np.sin(11 * th - 13 * y)
+        so.P = drape.apply(so.P, leg, 1 - smoothstep(hipy - .05, hipy + .03, so.P[:, 1]), rl, f2)
+    m0 = torso & (so.P[:, 1] < crotch + .01); so.P[m0, 0] = np.where(P[m0, 0] > 0, np.maximum(so.P[m0, 0], .003), np.minimum(so.P[m0, 0], -.003)); so.N = normals(so.P, F); so = so.subdivide(); a = arm_s(so)
     so = so.clip(np.where(a > 0, -1, np.minimum(waist_y - so.P[:, 1], so.P[:, 1] - short_y)))
     shorts = split_front_back(so.compact(), U(lambda y: .75 + 1.05 - y)).hem(.012)
     # socks (body-hugging with a rolled cuff)
@@ -244,7 +253,7 @@ def build(c):
     a = arm_s(skin); y = skin.P[:, 1]; arm = a > 0
     headw = skin.W[:, [BI['head'], BI['neck_01']]].sum(1)
     armf = np.minimum(a - (sleeve - .05), (L1 + L2 + .012 - a) if gk else 9)
-    legf = np.minimum(short_y + .07 - y, y - (sock_y - .05)); f = np.where(arm, armf, np.where(headw > .3, 1, np.maximum(legf, y - (neck_y - .055 - .10 * (np.abs(skin.P[:, 0]) < .09) * (skin.N[:, 2] > .2)))))
+    legf = np.minimum(short_y + .07 - y, y - (sock_y - .05)); f = np.where(arm, armf, np.where((headw > .3) & (y > neck_y - .07), 1, np.maximum(legf, y - (neck_y - .055 - .10 * (np.abs(skin.P[:, 0]) < .066) * (skin.N[:, 2] > .2)))))
     f = np.clip(f, -.05, .05)
     out = {'skin': skin.clip(f).compact(), 'kit': kit}
     if gk:
@@ -258,6 +267,11 @@ def build(c):
         pn = np.where((hx > 0)[:, None], palm[0], palm[1]); facing = (q.N * pn).sum(1)
         q.U = np.stack([.5 + .5 * facing, np.clip((arm_s(q) - wrist) / .26, 0, 1)], 1); out['gloves'] = q.hem(.006)
     boots = proxy(V, 'clothes/shoes02/shoes02', k); boots.P[:, 1] = np.maximum(boots.P[:, 1], .004)
+    hd = [m for m in [proxy(V, f'hair/{h}/{h}', k) for h in [c['hair'] or 'short01']]][0]; sk = out['skin']; top = sk.P[:, 1] > J['head'][1] - .03; dist = np.full(len(sk.P), 9.)
+    ti = np.where(top)[0]; tm = Image.open(f"{A.mhdata}/proxies/hair/{c['hair'] or 'short01'}/textures/{(c['hair'] or 'short01').replace('afro01', 'afro')}_diffuse.png").convert('RGBA'); ta = np.asarray(tm)[..., 3]
+    hu = hd.U % 1; ha = ta[np.clip((hu[:, 1] * ta.shape[0]).astype(int), 0, ta.shape[0] - 1), np.clip((hu[:, 0] * ta.shape[1]).astype(int), 0, ta.shape[1] - 1)]; hp = hd.P[ha > 170]
+    for i in range(0, len(ti), 400): dist[ti[i:i + 400]] = np.sqrt(((sk.P[ti[i:i + 400], None] - hp[None]) ** 2).sum(2).min(1))
+    sk.scalp = (1 - smoothstep(.007, .021, dist))
     out['boots'] = boots.clip(J['foot_l'][1] + .035 - boots.P[:, 1]).compact()
     if c['hair']: out['hair'] = proxy(V, f'hair/{c["hair"]}/{c["hair"]}', k)
     out['brows'] = proxy(V, f'eyebrows/{c["brow"]}/{c["brow"]}', k); out['lashes'] = proxy(V, 'eyelashes/eyelashes02/eyelashes02', k); out['eyes'] = proxy(V, 'eyes/Low-Poly/Low-Poly', k)
@@ -287,6 +301,7 @@ def write_glb(path, J, meshes, extras):
         at = {'POSITION': add(m.P.astype('f4'), 5126, 'VEC3', 34962, True), 'NORMAL': add(N.astype('f4'), 5126, 'VEC3', 34962), 'TEXCOORD_0': add(m.U.astype('f4'), 5126, 'VEC2', 34962),
               'JOINTS_0': add(top.astype('u1'), 5121, 'VEC4', 34962), 'WEIGHTS_0': add(w8.astype('u1'), 5121, 'VEC4', 34962)}
         acc[at['WEIGHTS_0']]['normalized'] = True
+        if hasattr(m, 'scalp'): c8 = np.zeros((len(m.P), 4), 'u1'); c8[:, 0] = (m.scalp * 255).round(); c8[:, 3] = 255; at['COLOR_0'] = add(c8, 5121, 'VEC4', 34962); acc[at['COLOR_0']]['normalized'] = True
         ix = add(m.F.astype('u2').reshape(-1), 5123, 'SCALAR', 34963); mats.append({'name': name})
         ms.append({'name': name, 'primitives': [{'attributes': at, 'indices': ix, 'material': len(mats)-1}]}); nodes.append({'name': 'm_' + name, 'mesh': len(ms)-1, 'skin': 0}); roots.append(len(nodes)-1)
     js = {'asset': {'version': '2.0', 'generator': 'wpc build_characters', 'copyright': 'CC0 1.0 (derived from MakeHuman)'}, 'scene': 0, 'scenes': [{'nodes': roots, 'extras': extras}], 'nodes': nodes, 'meshes': ms, 'materials': mats,
@@ -306,12 +321,12 @@ def C(id, race, muscle, weight, height, hair, brow, gk=False, seed=0):
     return dict(id=id, race=race, muscle=muscle, weight=weight, height=height, tall=float(np.clip((height - 1.80) * 4, -.5, .7)), hair=hair, brow=f'eyebrow{brow:03d}', gk=gk, seed=seed, face=face)
 c, a, f = 'caucasian', 'asian', 'african'
 CHARS = [
-    C('k01', {a: 1}, .72, .48, 1.78, 'short01', 1, seed=11), C('k02', {f: .8, c: .2}, .80, .47, 1.83, 'short04', 6, seed=22),
-    C('k03', {c: 1}, .85, .52, 1.88, 'short02', 3, seed=33), C('k04', {c: .7, f: .3}, .66, .46, 1.72, 'short01', 9, seed=44),
+    C('k01', {a: 1}, .72, .48, 1.78, 'short02', 1, seed=11), C('k02', {f: .8, c: .2}, .80, .47, 1.83, 'short04', 6, seed=22),
+    C('k03', {c: 1}, .85, .52, 1.88, 'short02', 3, seed=33), C('k04', {c: .7, f: .3}, .66, .46, 1.72, 'short04', 9, seed=44),
     C('k05', {f: 1}, .92, .53, 1.90, None, 10, seed=55), C('k06', {c: .6, a: .4}, .70, .44, 1.80, 'short02', 2, seed=66),
     C('k07', {a: .7, c: .3}, .76, .50, 1.75, 'short04', 4, seed=77), C('k08', {f: .6, c: .4}, .78, .48, 1.85, 'afro01', 6, seed=88),
     C('g01', {a: 1}, .76, .50, 1.88, 'short04', 1, True, 101), C('g02', {c: 1}, .82, .54, 1.96, 'short02', 3, True, 102),
-    C('g03', {f: .9, c: .1}, .84, .50, 1.92, None, 10, True, 103), C('g04', {c: .8, f: .2}, .72, .47, 1.86, 'short01', 9, True, 104),
+    C('g03', {f: .9, c: .1}, .84, .50, 1.92, None, 10, True, 103), C('g04', {c: .8, f: .2}, .72, .47, 1.86, 'short02', 9, True, 104),
     C('g05', {c: .9, a: .1}, .90, .56, 1.99, 'short04', 8, True, 105), C('g06', {f: .5, c: .5}, .78, .48, 1.90, 'afro01', 6, True, 106)]
 
 def run(ch):
@@ -326,10 +341,17 @@ with mp.get_context('fork').Pool(4) as pool:
 # ---------------------------------------------------------------- textures
 def save(im, n, q=86): im.save(f'{A.out}/{n}.webp', quality=q, method=6)
 rng = np.random.default_rng(1)
+def gblur(a, r):
+    x = np.arange(-int(3 * r) - 1, int(3 * r) + 2); k = np.exp(-x * x / (2 * r * r)); k /= k.sum(); n = len(x) // 2
+    for ax in (0, 1): p = np.pad(a, [(n, n) if i == ax else (0, 0) for i in (0, 1)], 'edge'); a = np.apply_along_axis(lambda v: np.convolve(v, k, 'valid'), ax, p)
+    return a
 for n, p in {'light': 'young_caucasian_male/textures/young_lightskinned_male_diffuse', 'tan': 'middleage_caucasian_male/textures/middleage_lightskinned_male_diffuse', 'asian': 'young_asian_male/textures/young_lightskinned_male_diffuse3', 'dark': 'young_african_male/textures/young_darkskinned_male_diffuse'}.items():
-    im = Image.open(f'{A.mhdata}/skins/{p}.png').convert('RGB').resize((1024, 1024), Image.LANCZOS).filter(ImageFilter.UnsharpMask(2, 90, 2))
-    x = np.asarray(im).astype(float); g = np.asarray(Image.fromarray((rng.random((1024, 1024)) * 255).astype('u1')).filter(ImageFilter.GaussianBlur(.8))).astype(float) - 127.5
-    save(Image.fromarray(np.clip(x * (1 + g[..., None] * .0016), 0, 255).astype('u1')), f'skin_{n}')
+    x = np.asarray(Image.open(f'{A.mhdata}/skins/{p}.png').convert('RGB').resize((1024, 1024), Image.BICUBIC)).astype(float)
+    m = (x.sum(2) > 40).astype(float); lum = x @ [.3, .59, .11]
+    low = gblur(lum * m, 26) / np.maximum(gblur(m, 26), .02); mean = (lum * m).sum() / m.sum(); hp0 = x - np.stack([gblur(x[..., i], 3) for i in range(3)], 2); x -= hp0 * .35; x *= (np.clip(mean / np.maximum(low, 8), .6, 1.7) ** .72)[..., None] ** m[..., None]   # take painted-in shading out, keep features
+    hp = lum - gblur(lum * m, 5) / np.maximum(gblur(m, 5), .02); fine = gblur(rng.random((1024, 1024)) - .5, .9); fine /= fine.std(); mid = gblur(rng.random((1024, 1024)) - .5, 3.2); mid /= mid.std()
+    x = x * (1 + .012 * fine + .008 * mid)[..., None]; x[..., 0] *= 1 + .010 * mid; save(Image.fromarray(np.clip(x, 0, 255).astype('u1')), f'skin_{n}')
+    save(Image.fromarray(np.clip(127 + np.clip(hp * m, -12, 12) * 1.2 + 12 * fine + 6 * mid, 0, 255).astype('u1')).convert('RGB'), f'skin_{n}_d', 80)
 def grey_alpha(p, n, mean, size):
     im = Image.open(p).convert('RGBA').resize((size, size), Image.LANCZOS); x = np.asarray(im).astype(float); l = x[..., :3] @ [.3, .59, .11]; m = x[..., 3] > 60
     l = np.clip(mean + (l - l[m].mean()) * 1.9, 8, 255); a = np.clip((x[..., 3] - 20) * 1.25, 0, 255)

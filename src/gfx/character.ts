@@ -1,4 +1,4 @@
-import { Bone as TBone, Color, DoubleSide, Group, MathUtils, type Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Quaternion, type SkinnedMesh, SRGBColorSpace, type Texture, TextureLoader, Vector2, Vector3 } from 'three';
+import { Bone as TBone, Color, DoubleSide, Group, MathUtils, type Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Quaternion, ShaderChunk, type SkinnedMesh, SRGBColorSpace, type Texture, TextureLoader, Vector2, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -16,21 +16,52 @@ export class CharacterFactory {
   async init() { this.clips = await loadClips(BASE + 'anims/'); }
   private model(id: string) { let p = this.models.get(id); if (!p) { p = this.gltf.loadAsync(`${BASE}characters/${id}.glb`).then(g => g.scene as unknown as Group); p.catch(() => this.models.delete(id)); this.models.set(id, p); } return p; }
   private texture(n: string) { let p = this.tex.get(n); if (!p) { p = this.tl.loadAsync(`${BASE}characters/${n}.webp`).then(t => { t.flipY = false; t.colorSpace = SRGBColorSpace; t.anisotropy = 4; return t; }); p.catch(() => this.tex.delete(n)); this.tex.set(n, p); } return p; }
+  private data(n: string) { return this.texture(n).then(t => { t.colorSpace = ''; return t; }); }
   async create(look: Look, kit: Kit, number: number, name: string, keeper: boolean): Promise<Character> {
-    const [src, skin, hair, brow, lash, eye] = await Promise.all([this.model(look.model), this.texture(`skin_${look.skin}`), look.hair ? this.texture(`hair_${look.hair}`) : null, this.texture(look.brow), this.texture('lashes'), this.texture(`eye_${look.eye}`)]);
-    const root = cloneSkinned(src) as Group, tint = new Color(look.skinTint ?? '#ffffff'), kitTex = paintKit(kit, { number, name, long: keeper }, this.kitSize), hairCol = new Color(look.hairColor).multiplyScalar(1.7);
-    const cn = this.cloth.clone(); cn.repeat.set(7, 5); cn.needsUpdate = true;
+    const [src, skin, hair, brow, lash, eye, detail, folds] = await Promise.all([this.model(look.model), this.texture(`skin_${look.skin}`), look.hair ? this.texture(`hair_${look.hair}`) : null, this.texture(look.brow), this.texture('lashes'), this.texture(`eye_${look.eye}`), this.data(`skin_${look.skin}_d`), this.data('folds')]);
+    const root = cloneSkinned(src) as Group, tint = new Color(look.skinTint ?? '#ffffff').multiply(look.skin === 'dark' ? new Color(1.12, 1.08, 1.05) : new Color(0.9, 0.8, 0.72)), kitTex = paintKit(kit, { number, name, long: keeper }, this.kitSize), hairCol = new Color(look.hairColor).multiplyScalar(1.7);
+    const cn = this.cloth.clone(); cn.repeat.set(26, 19.5); cn.needsUpdate = true;
     const mats: Record<string, MeshStandardMaterial> = {
-      skin: new MeshPhysicalMaterial({ map: skin, color: tint, roughness: 0.56, sheen: 0.25, sheenRoughness: 0.5, sheenColor: new Color('#ff9a7a'), clearcoat: 0.12, clearcoatRoughness: 0.45 }),
-      kit: new MeshPhysicalMaterial({ map: kitTex, roughness: 0.82, normalMap: cn, normalScale: new Vector2(0.5, 0.5), sheen: 0.35, sheenRoughness: 0.6, sheenColor: new Color('#ffffff').multiplyScalar(0.35), side: DoubleSide }),
+      skin: skinMaterial(skin, detail, tint, look.hair ? hairCol.clone().multiplyScalar(0.16) : new Color('#120d0b')),
+      kit: kitMaterial(kitTex, cn, folds),
       boots: bootMaterial(look.boots), gloves: gloveMaterial(keeper ? kit.alt : '#fff', kit.trim),
-      hair: new MeshStandardMaterial({ map: hair, color: hairCol, roughness: 0.62, alphaTest: 0.4, side: DoubleSide, alphaToCoverage: true }),
+      hair: hairMaterial(hair, hairCol),
       brows: new MeshStandardMaterial({ map: brow, color: hairCol, roughness: 0.9, transparent: true, depthWrite: false }), lashes: new MeshStandardMaterial({ map: lash, color: '#241a14', roughness: 0.9, transparent: true, depthWrite: false, side: DoubleSide }),
       eyes: new MeshPhysicalMaterial({ map: eye, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.08 }),
     };
     root.traverse(o => { const m = o as SkinnedMesh; if (!m.isSkinnedMesh) return; const n = (m.material as MeshStandardMaterial).name; m.material = mats[n] ?? mats.skin; m.castShadow = !['brows', 'lashes', 'eyes'].includes(n); m.receiveShadow = true; m.frustumCulled = false; m.name = n; });
     return new Character(root, this.clips, look, kitTex, cn, keeper);
   }
+}
+/** skin: pore relief + oil map, red-shifted light wrap standing in for subsurface scattering, stubble under the hairline */
+function skinMaterial(map: Texture, detail: Texture, tint: Color, scalp: Color) {
+  const m = new MeshPhysicalMaterial({ map, color: tint, roughness: 0.54, bumpMap: detail, bumpScale: 1.1, specularIntensity: 0.75, clearcoat: 0.16, clearcoatRoughness: 0.34 });
+  m.onBeforeCompile = s => { s.uniforms.uScalp = { value: scalp };
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 color; varying float vHair;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvHair = color.r;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vHair; uniform vec3 uScalp;')
+      .replace('#include <lights_physical_pars_fragment>', ShaderChunk.lights_physical_pars_fragment.replace('vec3 irradiance = dotNL * directLight.color;', 'vec3 irradiance = dotNL * directLight.color; float nlR = dot( geometryNormal, directLight.direction ); vec3 wrapW = vec3( .34, .13, .07 ); vec3 sssI = pow( clamp( ( vec3( nlR ) + wrapW ) / ( 1. + wrapW ), 0., 1. ), vec3( 1.35 ) ) * directLight.color;').replace('reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );', 'reflectedLight.directDiffuse += sssI * BRDF_Lambert( material.diffuseColor );').replace('reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );', 'reflectedLight.directDiffuse += sssI * BRDF_Lambert( material.diffuseContribution );'))
+      .replace('#include <color_fragment>', 'float dt0 = texture2D(bumpMap, vMapUv).x; float hm = smoothstep(.2, .95, vHair + (dt0-.5)*1.8); diffuseColor.rgb = mix(diffuseColor.rgb, uScalp, hm*.8); diffuseColor.rgb *= .93+.14*dt0;')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= 1.-hm; material.specularColor *= 1.-.85*hm;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(clamp(roughness + (dt0-.5)*-.5, .3, .75), .8, hm);'); };
+  return m;
+}
+/** hair cards: strand relief + a soft highlight shifted along the strand instead of a plastic one */
+function hairMaterial(map: Texture | null, color: Color) {
+  const m = new MeshPhysicalMaterial({ map, bumpMap: map, bumpScale: 5, color, roughness: 0.66, specularIntensity: 0.35, alphaTest: 0.22, side: DoubleSide, alphaToCoverage: true, sheen: 0.5, sheenRoughness: 0.35, sheenColor: color.clone().multiplyScalar(0.5).addScalar(0.02) });
+  m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vR;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvR = position;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vR; float h1(float n){ return fract(sin(n)*43758.5453); } float sn(float x){ float i = floor(x), f = fract(x); return mix(h1(i), h1(i+1.), f*f*(3.-2.*f)); }')
+      .replace('#include <color_fragment>', 'float az = atan(vR.x, vR.z+.01)*26. + vR.y*18.; float fade = smoothstep(.012, .002, length(fwidth(vR))); float st = mix(.5, sn(az*3.+sin(vR.y*60.)*.7)*.55 + sn(az*9.)*.45, fade); diffuseColor.rgb *= mix(.55, 1.4, st);')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + vec3(st-.5, (st-.5)*.4, 0.)*.75);'); };
+  return m;
+}
+/** jersey knit: atlas-wide creases with cavity shading over a fine weave */
+function kitMaterial(map: Texture, weave: Texture, folds: Texture) {
+  const m = new MeshPhysicalMaterial({ map, roughness: 0.78, normalMap: weave, normalScale: new Vector2(0.22, 0.22), sheen: 0.45, sheenRoughness: 0.55, sheenColor: new Color(0.3, 0.3, 0.32), side: DoubleSide });
+  m.onBeforeCompile = s => { s.uniforms.uFold = { value: folds };
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uFold;')
+      .replace('#include <color_fragment>', 'vec3 fold = texture2D(uFold, vMapUv).xyz; float cav = clamp(fold.z/.72, 0., 1.35); diffuseColor.rgb *= mix(.7, 1.05, smoothstep(.55, 1.12, cav));')
+      .replace('#include <normal_fragment_maps>', ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy = mapN.xy*normalScale + (fold.xy*2.-1.)*.95;')); };
+  return m;
 }
 function bootMaterial([main, accent]: [string, string]) {
   const m = new MeshPhysicalMaterial({ color: main, roughness: 0.32, clearcoat: 0.6, clearcoatRoughness: 0.25 }), a = new Color(accent);
@@ -41,7 +72,7 @@ function bootMaterial([main, accent]: [string, string]) {
 function gloveMaterial(main: string, accent: string) {
   const m = new MeshStandardMaterial({ color: '#f4f4f2', roughness: 0.75 }), a = new Color(accent), b = new Color(main);
   m.onBeforeCompile = s => { s.uniforms.uA = { value: a }; s.uniforms.uB = { value: b }; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vG;').replace('#include <uv_vertex>', '#include <uv_vertex>\nvG = uv;'); s.vertexShader = s.vertexShader.includes('attribute vec2 uv') ? s.vertexShader : s.vertexShader;
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vG; uniform vec3 uA, uB;').replace('#include <color_fragment>', 'float pf = smoothstep(.46, .54, vG.x); vec3 bk = mix(uB, uA, step(.5, fract(vG.y * 7.)) * .85); diffuseColor.rgb = mix(bk, diffuseColor.rgb, pf); diffuseColor.rgb = mix(diffuseColor.rgb, uA, step(vG.y, .17));'); };
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vG; uniform vec3 uA, uB;').replace('#include <color_fragment>', 'float pf = smoothstep(.46, .54, vG.x); vec3 bk = mix(uB, uA, step(.5, fract(vG.y * 7.)) * .85); diffuseColor.rgb = mix(bk, diffuseColor.rgb, pf); diffuseColor.rgb = mix(diffuseColor.rgb, uA, step(vG.y, .17)); float seam = smoothstep(.03, .0, abs(vG.x-.5)); diffuseColor.rgb *= 1.-.55*seam; diffuseColor.rgb *= mix(1., .86+.14*step(.35, fract(vG.y*46.)), pf); diffuseColor.rgb *= 1.-.45*smoothstep(.012, .0, abs(vG.y-.17));'); };
   return m;
 }
 

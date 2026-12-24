@@ -30,7 +30,7 @@ export class Stadium {
   readonly topY: number = 0; readonly depth: number = 0;
 
   constructor(readonly theme: Theme, readonly opt: StadiumOptions, crowd: { map: Texture; mask: Texture }) {
-    const t = theme, rng = makeRng(t.id.length * 977 + t.corner * 31), runs = outline(t.corner, t.gaps), conc = new Color(t.concrete), seat = new Color(t.seat), B = new Builder(), dark = conc.clone().multiplyScalar(0.35), riser = conc.clone().multiplyScalar(0.62);
+    const t = theme, rng = makeRng(t.id.length * 977 + t.corner * 31), runs = outline(t.corner, t.gaps), conc = new Color(t.concrete), seat = new Color(t.seat), B = new Builder(), dark = conc.clone().multiplyScalar(0.2), riser = conc.clone().multiplyScalar(0.26);
     const seats: number[] = []; let d = 0, y = 0;
     t.tiers.forEach((tier, ti) => {
       d += tier.gap; y += tier.lift; const d0 = d, y0 = y;
@@ -39,7 +39,7 @@ export class Stadium {
         B.quad(at(p, d0, y0 - tier.lift), at(q, d0, y0 - tier.lift), at(q, d0, y0 + 0.9), at(p, d0, y0 + 0.9), ti ? seat.clone().multiplyScalar(0.55) : dark); // fascia
         B.quad(at(p, d0, y0 + 0.9), at(q, d0, y0 + 0.9), at(q, d0 + 0.25, y0 + 0.9), at(p, d0 + 0.25, y0 + 0.9), conc);
         for (let r = 0; r < tier.rows; r++) {
-          const dr = d0 + 0.6 + r * 0.82, yr = y0 + r * tier.rake, c = seat.clone().multiplyScalar(0.62 + 0.2 * ((r * 7 + i * 3) % 5) / 5);
+          const dr = d0 + 0.6 + r * 0.82, yr = y0 + r * tier.rake, c = seat.clone().lerp(conc, 0.12).multiplyScalar(0.34 + 0.2 * ((r * 7 + i * 3) % 5) / 5);
           B.quad(at(p, dr, yr), at(q, dr, yr), at(q, dr + 0.82, yr), at(p, dr + 0.82, yr), c); B.quad(at(p, dr + 0.82, yr), at(q, dr + 0.82, yr), at(q, dr + 0.82, yr + tier.rake), at(p, dr + 0.82, yr + tier.rake), riser);
         }
         const db = d0 + 0.6 + tier.rows * 0.82, yb = y0 + tier.rows * tier.rake; B.quad(at(p, db, yb), at(q, db, yb), at(q, db, yb + 2.6), at(p, db, yb + 2.6), dark);
@@ -55,10 +55,32 @@ export class Stadium {
     // outer facade
     for (const run of runs) for (let i = 0; i < run.length - 1; i++) B.quad(at(run[i], d + 0.3, this.topY), at(run[i + 1], d + 0.3, this.topY), at(run[i + 1], d + 2, -1), at(run[i], d + 2, -1), conc.clone().multiplyScalar(0.7));
     const bowl = new Mesh(B.build(), new MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: DoubleSide })); bowl.receiveShadow = false; this.add(bowl);
-    this.roof(runs); this.boards(runs[0], runs); this.crowd(seats, crowd, rng); this.sky(); this.backdrop(rng); this.lights(runs); this.screens(); this.weatherInit(rng); this.props(rng);
+    this.people = this.staff(rng); this.dress(runs, rng); this.roof(runs); this.boards(runs[0], runs); this.crowd(seats, crowd, rng); this.sky(); this.backdrop(rng); this.lights(runs); this.screens(); this.weatherInit(rng); this.props(rng);
   }
   private add<T extends Object3D>(o: T): T { this.group.add(o); o.traverse(c => { const m = c as Mesh; if ((c as InstancedMesh).isInstancedMesh) this.disposables.push(c as InstancedMesh); if (m.geometry) this.disposables.push(m.geometry); const mt = m.material as MeshStandardMaterial | undefined; if (mt?.dispose) { this.disposables.push(mt); if (mt.map && mt.map !== undefined) this.disposables.push(mt.map); } }); return o; }
 
+  private people: number[] = [];
+  /** hi-vis stewards facing the stands' feet, photographers behind the boards */
+  private staff(rng: () => number) {
+    const o: number[] = [], put = (x: number, z: number, y: number, a: number, k: number) => o.push(x, y, z, a + k * 100);
+    for (let x = -36; x <= 36; x += 4.5) put(x + rng() * 2, -6.55 - rng() * 0.3, 0.52, 0, 1); for (let x = -31; x <= 31; x += 1.05) if (Math.abs(x) > 5.2 && rng() < 0.62) put(x, -6.25, 0.12 - rng() * 0.12, 0, -1);
+    for (let z = 2; z < 104; z += 7) for (const s of [-1, 1]) put(s * (39.8 + rng()), z + rng() * 3, 0.52, s > 0 ? -Math.PI / 2 : Math.PI / 2, 1); for (let x = -34; x <= 34; x += 6) put(x + rng() * 3, 111.6, 0.18, Math.PI, 1); return o;
+  }
+  /** fan banners on the front walls, hand rails, stair edges */
+  private dress(runs: Pt[][], rng: () => number) {
+    const cv = document.createElement('canvas'); cv.width = 2048; cv.height = 512; const g = cv.getContext('2d')!, texts = ['ALL THE WAY', '夢をつかめ', 'FORZA!', 'ONE LIFE ONE GAME', 'NUNCA SOLOS', 'ELEVEN METRES', '魂', 'NORTH END', 'ALLEZ ALLEZ', 'SINCE 1974', 'KEEP DREAMING', 'ULTRAS'], pal: [string, string][] = [['#c9ccd2', '#7a1620'], ['#1a2550', '#d9c48a'], ['#7d1420', '#e6e2d8'], ['#e3dfd2', '#15203f'], ['#1c4a2e', '#e3dfd2'], ['#c79a2c', '#1b1b1f'], ['#16181f', '#cfd2d8'], ['#2c5d8f', '#e8e6df']];
+    for (let i = 0; i < 32; i++) { const x = (i % 8) * 256, y = Math.floor(i / 8) * 128, [bg, fg] = pal[(i * 5) % 8]; g.fillStyle = bg; g.fillRect(x, y, 256, 128); g.fillStyle = fg; if (i % 3 === 1) g.fillRect(x, y + 98, 256, 14); if (i % 3 === 2) { g.fillRect(x, y, 26, 128); g.fillRect(x + 230, y, 26, 128); } g.font = `700 ${i % 2 ? 58 : 70}px "Barlow Condensed", "Hiragino Sans", "Noto Sans CJK JP", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(texts[i % 12], x + 128, y + 62, i % 3 === 2 ? 190 : 236); for (let k = 0; k < 9; k++) { const q = g.createLinearGradient(x + k * 30, 0, x + k * 30 + 30, 0); q.addColorStop(0, '#0000'); q.addColorStop(0.5, `rgba(0,0,0,${0.1 + rng() * 0.22})`); q.addColorStop(1, '#0000'); g.fillStyle = q; g.fillRect(x + k * 30, y, 30, 128); } }
+    const tx = new CanvasTexture(cv); tx.colorSpace = SRGBColorSpace; tx.anisotropy = 8; const B = new Builder(), R = new Builder(), w = new Color('#fff'), rail = new Color(this.theme.day ? '#d8dade' : '#8d939e'); let d = 0, y = 0;
+    this.theme.tiers.forEach((t, ti) => { d += t.gap; y += t.lift; for (const run of runs) for (let i = 0; i < run.length - 1; i++) { const p = run[i], q = run[i + 1], y1 = y + 0.9;
+      if (rng() < (ti ? 0.35 : 0.8)) { const n = Math.floor(rng() * 32), u = (n % 8) / 8, v = 1 - (Math.floor(n / 8) + 1) / 4, k0 = rng() * 0.14, k1 = 1 - rng() * 0.14, L = (k: number, o: number, h: number) => { const a = at(p, o, h), b = at(q, o, h); return [a[0] + (b[0] - a[0]) * k, h, a[2] + (b[2] - a[2]) * k]; }, top = y1 - 0.03 - rng() * 0.1, h = ti ? 0.8 : 0.95 + rng() * 0.25; B.quad(L(k1, d - 0.05, top - h), L(k0, d - 0.03, top - h + rng() * 0.06), L(k0, d - 0.03, top), L(k1, d - 0.03, top), w, [u + 0.002, v + 0.004, u + 0.123, v + 0.004, u + 0.123, v + 0.246, u + 0.002, v + 0.246].map((e, k) => k % 2 ? e : 2 * u + 0.125 - e)); }
+      for (const h of [0.28, 0.5]) { R.quad(at(p, d + 0.1, y1 + h), at(q, d + 0.1, y1 + h), at(q, d + 0.1, y1 + h + 0.045), at(p, d + 0.1, y1 + h + 0.045), rail); } R.quad(at(p, d + 0.08, y1), at(p, d + 0.12, y1), at(p, d + 0.12, y1 + 0.54), at(p, d + 0.08, y1 + 0.54), rail); { const t0 = at(p, d + 0.1, y1), c = [t0[0] + (at(q, d, 0)[0] - at(p, d, 0)[0]) * 0.012, 0, t0[2] + (at(q, d, 0)[2] - at(p, d, 0)[2]) * 0.012]; R.quad(t0, [c[0], y1, c[2]], [c[0], y1 + 0.54, c[2]], [t0[0], y1 + 0.54, t0[2]], rail); } 
+      // aisle steps
+      if (i % 5 === 0) for (let r = 0; r < t.rows; r++) { const dr = d + 0.6 + r * 0.82, yr = y + r * t.rake; for (const [o, h] of [[0.02, 0.012], [0.42, t.rake * 0.5]] as const) { const a = at(p, dr + o, yr + h), b = at(q, dr + o, yr + h), l = Math.hypot(b[0] - a[0], b[2] - a[2]), f = 1.05 / l, e = [a[0] + (b[0] - a[0]) * f, a[1], a[2] + (b[2] - a[2]) * f], nx = p.nx * 0.07, nz = p.nz * 0.07; R.quad(a, e, [e[0] + nx, e[1], e[2] + nz], [a[0] + nx, a[1], a[2] + nz], ti ? rail : new Color('#b9a43a')); } } }
+      d += 0.6 + t.rows * 0.82; y += t.rows * t.rake; });
+    this.add(new Mesh(B.build(), new MeshStandardMaterial({ map: tx, roughness: 0.95, side: DoubleSide }))); this.add(new Mesh(R.build(), new MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.3, side: DoubleSide })));
+  }
+  /** colour of the LED ribbon, for its reflection on the turf */
+  get ledTexture() { return this.led; }
   private roof(runs: Pt[][]) {
     const t = this.theme, R = t.roof; if (R.kind === 'none') return;
     const B = new Builder(), U = new Builder(), c = new Color(R.color), y0 = this.topY + 3.2, d1 = this.depth + 2, d0 = Math.max(-6, this.depth - R.depth), n = 6, wave = (i: number) => R.kind === 'crown' ? Math.abs(Math.sin(i * 0.22)) * 5 : R.kind === 'lattice' ? Math.sin(i * 0.35) * 1.4 : 0;
@@ -83,32 +105,34 @@ export class Stadium {
   private boards(_: Pt[], runs: Pt[][]) {
     const [a, b] = this.theme.led, cv = document.createElement('canvas'); cv.width = 2048; cv.height = 64; const g = cv.getContext('2d')!; const ads = ['WORLD PENALTY CUP', 'NOVA AIR', 'KAZE SPORTS', '勝利の一蹴', 'ORBITA', 'LUMEN BANK', 'AURORA COLA', 'ONE KICK. ONE DREAM.'];
     ads.forEach((s, i) => { const x = i * 256; const gr = g.createLinearGradient(x, 0, x + 256, 0); gr.addColorStop(0, i % 2 ? a : b); gr.addColorStop(1, i % 2 ? b : a); g.fillStyle = gr; g.fillRect(x, 0, 256, 64); g.fillStyle = '#fff'; g.font = '700 34px "Barlow Condensed", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.shadowColor = '#0008'; g.shadowBlur = 6; g.fillText(s, x + 128, 34, 236); g.shadowBlur = 0; });
-    g.fillStyle = '#0003'; for (let x = 0; x < 2048; x += 4) g.fillRect(x, 0, 1, 64); const t = this.led = new CanvasTexture(cv); t.wrapS = RepeatWrapping; t.colorSpace = SRGBColorSpace; t.anisotropy = 8;
+    g.fillStyle = '#0002'; for (let x = 0; x < 2048; x += 2) g.fillRect(x, 0, 1, 64); g.fillStyle = '#0005'; for (let x = 0; x < 2048; x += 32) g.fillRect(x, 0, 1, 64); const t = this.led = new CanvasTexture(cv); t.wrapS = RepeatWrapping; t.colorSpace = SRGBColorSpace; t.anisotropy = 8;
     const B = new Builder(), w = new Color('#fff'); const strip = (x0: number, z0: number, x1: number, z1: number) => { const L = Math.hypot(x1 - x0, z1 - z0) / 64; B.quad([x0, 0.04, z0], [x1, 0.04, z1], [x1, 1.0, z1], [x0, 1.0, z0], w, [0, 0, L, 0, L, 1, 0, 1]); };
     strip(-39, -5.9, 39, -5.9); strip(-39, 108, -39, -5.9); strip(39, -5.9, 39, 108); strip(39, 110.9, -39, 110.9);
-    const m = new MeshBasicMaterial({ map: t, side: DoubleSide }); m.color.setScalar(this.theme.day ? 1.0 : 1.35); this.add(new Mesh(B.build(), m));
+    const m = new MeshBasicMaterial({ map: t, side: DoubleSide }); m.color.setScalar(this.theme.day ? 1.0 : 1.5); this.add(new Mesh(B.build(), m));
     if (this.theme.tiers.length > 1) { const r = new Builder(); let dd = 0, yy = 0; this.theme.tiers.forEach((tr, i) => { dd += tr.gap; yy += tr.lift; if (i) for (const run of runs) { let u = 0; for (let k = 0; k < run.length - 1; k++) { const p = run[k], q = run[k + 1], l = Math.hypot(q.x + q.nx * dd - p.x - p.nx * dd, q.z + q.nz * dd - p.z - p.nz * dd) / 64; r.quad(at(q, dd - 0.06, yy - 0.4), at(p, dd - 0.06, yy - 0.4), at(p, dd - 0.06, yy + 0.75), at(q, dd - 0.06, yy + 0.75), w, [u + l, 0, u, 0, u, 1, u + l, 1]); u += l; } } dd += 0.6 + tr.rows * 0.82; yy += tr.rows * tr.rake; }); const rm = new MeshBasicMaterial({ map: t, side: DoubleSide }); rm.color.setScalar(1.2); this.add(new Mesh(r.build(), rm)); }
   }
 
   private crowd(seats: number[], tex: { map: Texture; mask: Texture }, rng: () => number) {
-    const total = seats.length / 4, keep = this.opt.crowd, plane = new PlaneGeometry(0.92, 1.38); plane.translate(0, 0.69, 0);
+    const keep = this.opt.crowd, plane = new PlaneGeometry(0.92, 1.38); plane.translate(0, 0.69, 0);
+    seats = seats.concat(this.people); // stewards and photographers use the same sprites
     // chunks by angle for frustum culling
-    const chunks: number[][] = Array.from({ length: 12 }, () => []); for (let i = 0; i < total; i++) { const nearGoal = seats[i * 4 + 2] < 8; if (rng() < (nearGoal ? Math.min(1, keep * 1.8) : keep)) chunks[Math.floor((Math.atan2(seats[i * 4 + 2] - CZ, seats[i * 4]) / Math.PI + 1) * 5.999)].push(i); }
+    const chunks: number[][] = Array.from({ length: 12 }, () => []); const total = seats.length / 4; for (let i = 0; i < total; i++) { const nearGoal = seats[i * 4 + 2] < 8; if (Math.abs(seats[i * 4 + 3]) > 50 || rng() < (nearGoal ? Math.min(1, keep * 1.8) : keep)) chunks[Math.floor((Math.atan2(seats[i * 4 + 2] - CZ, seats[i * 4]) / Math.PI + 1) * 5.999)].push(i); }
     const mat = new ShaderMaterial({
-      uniforms: { map: { value: tex.map }, mask: { value: tex.mask }, t: this.time, ex: this.ex, home: this.home, away: this.away, light: { value: new Color(this.theme.key.color).multiplyScalar(this.theme.day ? 0.85 : 0.5).add(new Color(this.theme.hemi[0]).multiplyScalar(0.14)) }, fogC: { value: new Color(this.theme.fog[0]) }, fogR: { value: new Vector2(this.theme.fog[1], this.theme.fog[2]) } }, side: DoubleSide,
-      vertexShader: `attribute vec4 ip; attribute vec4 ic; uniform float t, ex; varying vec2 vU; varying vec3 vC; varying float vTint, vD, vSh; uniform vec3 home, away;
+      uniforms: { map: { value: tex.map }, mask: { value: tex.mask }, t: this.time, exc: this.ex, home: this.home, away: this.away, light: { value: new Color(this.theme.key.color).multiplyScalar(this.theme.day ? 0.72 : 0.36).add(new Color(this.theme.hemi[0]).multiplyScalar(0.14)) }, fogC: { value: new Color(this.theme.fog[0]) }, fogR: { value: new Vector2(this.theme.fog[1], this.theme.fog[2]) } }, side: DoubleSide,
+      vertexShader: `attribute vec4 ip; attribute vec4 ic; uniform float t, exc; varying vec2 vU; varying vec3 vC; varying float vTint, vD, vSh; uniform vec3 home, away;
         float h(float n){ return fract(sin(n)*43758.5453); }
-        void main(){ float s = ic.w, beat = floor(t*(1.1+h(s)*.9)+s*7.), r = h(s*13.7+beat*1.37), e = clamp(ex*(.75+.5*h(s*3.1)),0.,1.);
+        void main(){ float s = ic.w, ex = ic.x > 2.5 ? 0. : exc, beat = floor(t*(1.1+h(s)*.9)+s*7.), r = h(s*13.7+beat*1.37), e = clamp(ex*(.75+.5*h(s*3.1)),0.,1.);
           float pose = r < e*.8 ? 2. : r < e*1.1+.12 ? 1. : (r > .94 ? 3. : 0.); float person = floor(fract(s*91.7)*8.);
           vU = vec2((person+uv.x)/8., 1.-(pose+1.-uv.y)/4.); float jump = e*abs(sin(t*6.5+s*2.*(1.-e)*6.))*.34*step(.25,e); float sway = sin(t*1.7+s*30.)*.03;
-          float c = cos(ip.w), n = sin(ip.w); vec3 p = position; p.x += sway*p.y; p *= .94+.14*h(s*5.); vec3 w = ip.xyz + vec3(p.x*c, p.y-.18+jump, -p.x*n);
-          float grp = h(s*17.3); vTint = 1.; vC = ic.x < .5 ? (grp < .6 ? home : ic.yzy) : ic.x < 1.5 ? (grp < .6 ? away : ic.yzy) : vec3(ic.y, ic.z, fract(ic.y*7.3+ic.z*3.1)); float gy = dot(vC,vec3(.34)); vC = mix(vC, vec3(gy), (ic.x<1.5&&grp<.6) ? .08 : .55); vC *= .55+.7*h(s*2.3); vSh = .7+.3*uv.y;
+          float rw = ic.x > 3.5 ? ip.w + 100. : ic.x > 2.5 ? ip.w - 100. : ip.w; float c = cos(rw), n = sin(rw); vec3 p = position; p.x += sway*p.y; p *= .94+.14*h(s*5.); vec3 w = ip.xyz + vec3(p.x*c, p.y-.18+jump, -p.x*n);
+          float grp = h(s*17.3), pk = h(s*41.7); vTint = 1.; vec3 civ = pk < .24 ? vec3(.035,.04,.055) : pk < .40 ? vec3(.05,.075,.16) : pk < .52 ? vec3(.16,.165,.175) : pk < .62 ? vec3(.62,.61,.58) : pk < .72 ? vec3(.33,.05,.05) : pk < .79 ? vec3(.10,.17,.10) : pk < .87 ? vec3(.30,.24,.17) : pk < .93 ? vec3(.12,.22,.38) : vec3(.5,.33,.08);
+          vC = ic.x < .5 ? (grp < .72 ? home : civ) : ic.x < 1.5 ? (grp < .72 ? away : civ) : ic.x < 2.5 ? (grp < .10 ? home : grp < .18 ? away : civ) : ic.x < 3.5 ? vec3(.62,.85,.06) : vec3(.05,.055,.07); vC = min(vC, vec3(.46)); vC *= .6+.6*h(s*2.3); vSh = (.42+.58*smoothstep(0.,.75,uv.y))*(.78+.34*h(s*77.7));
           vec4 mv = viewMatrix*modelMatrix*vec4(w,1.); vD = -mv.z; gl_Position = projectionMatrix*mv; }`,
       fragmentShader: `uniform sampler2D map, mask; uniform vec3 light, fogC; uniform vec2 fogR; varying vec2 vU; varying vec3 vC; varying float vD, vSh;
-        void main(){ vec4 c = texture2D(map, vU); if (c.a < .45) discard; float m = texture2D(mask, vU).r; vec3 col = mix(c.rgb, c.rgb*vC*1.25, m)*light*vSh; col = mix(col, fogC, smoothstep(fogR.x, fogR.y, vD)*.8); gl_FragColor = vec4(col, 1.); }`,
+        void main(){ vec4 c = texture2D(map, vU); if (c.a < .45) discard; float m = texture2D(mask, vU).r; vec3 col = mix(c.rgb*.82, c.rgb*vC*1.3, m)*light*vSh; col = mix(col, fogC, smoothstep(fogR.x, fogR.y, vD)*.8); gl_FragColor = vec4(col, 1.); \n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}`,
     });
     for (const ch of chunks) { if (!ch.length) continue; const g = new InstancedBufferGeometry(); g.index = plane.index; g.setAttribute('position', plane.attributes.position); g.setAttribute('uv', plane.attributes.uv); const ip = new Float32Array(ch.length * 4), ic = new Float32Array(ch.length * 4);
-      ch.forEach((i, k) => { ip.set(seats.slice(i * 4, i * 4 + 4), k * 4); const x = seats[i * 4], z = seats[i * 4 + 2], team = z < 30 && x < 20 ? 0 : z > 78 ? 1 : x > 34 && z < 40 ? 1 : 2; ic.set([team, 0.15 + rng() * 0.85, 0.12 + rng() * 0.8, rng()], k * 4); });
+      ch.forEach((i, k) => { ip.set(seats.slice(i * 4, i * 4 + 4), k * 4); const x = seats[i * 4], z = seats[i * 4 + 2], team = seats[i * 4 + 3] > 50 ? 3 : seats[i * 4 + 3] < -50 ? 4 : z < 30 && x < 20 ? 0 : z > 78 ? 1 : x > 34 && z < 40 ? 1 : 2; ic.set([team, 0.15 + rng() * 0.85, 0.12 + rng() * 0.8, rng()], k * 4); });
       g.setAttribute('ip', new InstancedBufferAttribute(ip, 4)); g.setAttribute('ic', new InstancedBufferAttribute(ic, 4)); g.instanceCount = ch.length; const m = new Mesh(g, mat); g.computeBoundingSphere = () => {}; const c = new Vector3(); for (let k = 0; k < ch.length; k++) c.add(new Vector3(ip[k * 4], ip[k * 4 + 1], ip[k * 4 + 2])); c.divideScalar(ch.length); let rad = 0; for (let k = 0; k < ch.length; k++) rad = Math.max(rad, c.distanceTo(new Vector3(ip[k * 4], ip[k * 4 + 1], ip[k * 4 + 2]))); g.boundingSphere = plane.boundingSphere?.clone() ?? null; plane.computeBoundingSphere(); g.boundingSphere = plane.boundingSphere!.clone(); g.boundingSphere.center.copy(c); g.boundingSphere.radius = rad + 2; this.group.add(m); this.disposables.push(g); }
     this.disposables.push(mat);
     // camera flashes
@@ -123,7 +147,7 @@ export class Stadium {
       fragmentShader: `varying vec3 d; uniform vec3 a,b,c,sd,sc,cc; uniform float ss,st,cl,t; float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); } float n(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); } float fbm(vec2 p){ float v=0.,k=.5; for(int i=0;i<5;i++){ v+=k*n(p); p=p*2.03+7.; k*=.5; } return v; }
         void main(){ vec3 r = normalize(d); float y = max(r.y,0.); vec3 col = mix(c,b,smoothstep(0.,.22,y)); col = mix(col,a,smoothstep(.12,.75,y)); float sa = max(dot(r,sd),0.); col += sc*(smoothstep(1.-ss,1.-ss*.6,sa)*6. + pow(sa,24.)*.55 + pow(sa,4.)*.16)*step(.0001,ss);
           vec2 q = r.xz/(y+.16); if (cl>0.){ float f = fbm(q*1.6+t*.006); float k = smoothstep(1.-cl*.75,1.25-cl*.5,f+.22)*smoothstep(.0,.14,y); col = mix(col, cc*(.65+.7*f), k*.85); }
-          if (st>0.){ vec2 g = floor(q*70.); float x = h(g); col += vec3(step(.9965,x)*(.5+.5*sin(t*2.+x*900.))*st*smoothstep(.1,.4,y)); } gl_FragColor = vec4(col,1.); }` });
+          if (st>0.){ vec2 g = floor(q*70.); float x = h(g); vec2 sf = fract(q*70.)-.5; col += vec3(step(.9965,x)*smoothstep(.22,.0,length(sf))*(.5+.5*sin(t*2.+x*900.))*st*smoothstep(.1,.4,y)); } gl_FragColor = vec4(col,1.); \n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}` });
     const k = new Mesh(new SphereGeometry(1, 32, 20), m); k.frustumCulled = false; k.renderOrder = -10; this.add(k);
   }
 
@@ -172,7 +196,7 @@ export class Stadium {
   excite(base: number, burst = 0) { this.exTarget = base; this.exKick = Math.max(this.exKick, burst); }
 
   private props(rng: () => number) { // photographers & stewards' kit behind the goal, dugouts
-    const im = new InstancedMesh(new BoxGeometry(0.5, 0.35, 0.35), new MeshStandardMaterial({ color: '#15171d', roughness: 0.6 }), 26), o = new Object3D(); for (let i = 0; i < 26; i++) { o.position.set((i < 13 ? -1 : 1) * (7 + rng() * 22), 0.18, -5.2 + rng() * 0.3); o.rotation.y = rng(); o.updateMatrix(); im.setMatrixAt(i, o.matrix); } this.add(im);
+    const im = new InstancedMesh(new BoxGeometry(0.11, 0.11, 0.34), new MeshStandardMaterial({ color: '#15171d', roughness: 0.35 }), 26), o = new Object3D(); for (let i = 0; i < 26; i++) { o.position.set((i < 13 ? -1 : 1) * (5.5 + rng() * 14), 1.09, -5.95); o.rotation.y = rng() - 0.5; o.updateMatrix(); im.setMatrixAt(i, o.matrix); } this.add(im);
     for (const s of [-1, 1]) { const flag = new Mesh(new CylinderGeometry(0.02, 0.02, 1.5, 6), new MeshStandardMaterial({ color: '#f5e04a' })); flag.position.set(s * 34, 0.75, 0); this.add(flag); const f = new Mesh(new PlaneGeometry(0.42, 0.3), new MeshStandardMaterial({ color: this.theme.led[0], side: DoubleSide })); f.position.set(s * 34 + 0.21, 1.34, 0); this.add(f); }
   }
 
